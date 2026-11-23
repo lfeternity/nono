@@ -16,6 +16,7 @@
 - **独立 Windows 桌宠**：支持拖动、右键菜单、动作切换、设置面板和单实例运行。
 - **Codex 状态联动**：读取状态桥接文件，并在没有状态文件时进行保守的进程状态判断。
 - **本地语音助手**：使用 Qwen3-ASR、Silero VAD、Kokoro TTS 和可选的本地 Ollama 对话模型。
+- **框选区域翻译**：在任意桌面应用上框选文字，使用本地 PP-OCRv5 识别并原位显示译文。
 - **电脑助手**：结合 Windows UI Automation、受控系统工具和 Codex App Server 完成明确授权的电脑任务。
 - **隐私与安全控制**：敏感字段脱敏、危险操作拦截、确认机制、紧急停止和本地凭据加密。
 
@@ -124,6 +125,34 @@ JSON 文件支持 `state`、`status`、`phase`、`activity` 或 `codexState` 字
 
 联动状态支持 `idle`、`running`、`waiting`、`review` 和 `failed`。没有状态文件时，程序只根据本机 Codex 相关进程和前台窗口进行保守判断。
 
+## 剪贴板图片文字识别
+
+面板的剪贴板图片页使用本地 `PP-OCRv5 Server Det + Server Rec` 提取文字，并使用 `en_PP-OCRv5 Mobile Rec` 复核代码、URL、账号和数字标点等 ASCII 技术文本，不会上传剪贴板图片。识别过程会保留原始分辨率，对小图放大、对大图重叠分块，对低置信度文字块增强后重试，并为下划线等低位标点扩展识别区域。模型不可用时依次降级到 PP-OCRv5 Mobile 和 Windows OCR。
+
+首次识别需要初始化模型，后续图片会复用同一引擎。历史图片可以点击 `重新识别` 使用当前模型刷新结果；复制按钮只复制成功识别的正文，不会把错误信息作为正文复制。
+
+## 框选区域翻译
+
+右键桌宠并选择 `翻译框选区域`，随后在冻结的当前显示器画面上拖动鼠标。松开左键后，诺诺会识别选区文字、批量翻译，并在原文字位置显示译文。覆盖层工具栏可以复制全部译文或关闭结果，`Esc` 和鼠标右键可以取消框选。
+
+OCR 使用安装包自带的 PP-OCRv5 Mobile 模型，在本机离线运行，不需要 Python，也不会把屏幕截图发送给翻译服务。翻译需要一个 OpenAI Chat Completions 兼容接口；可在右键菜单的 `区域翻译设置` 中配置目标语言、API 地址、模型和密钥。
+
+推荐的免费本地翻译配置：
+
+```text
+API 地址：http://127.0.0.1:11434/v1
+模型：qwen3:4b-instruct-2507-q4_K_M
+API 密钥：留空
+```
+
+使用已安装的 Ollama 时，可先下载模型：
+
+```powershell
+ollama pull qwen3:4b-instruct-2507-q4_K_M
+```
+
+也可以配置远程 OpenAI 兼容服务。远程地址必须使用 HTTPS 并提供 API 密钥；程序只提交经过本地敏感信息过滤的 OCR 文本和无屏幕语义的段落 ID。PP-OCRv5 不可用时会降级到 Windows OCR，该异常路径会在系统临时目录短暂写入选区图片，并在识别结束后立即删除。
+
 ## 本地语音助手
 
 语音功能默认关闭。启用后可以说 `nono`、`诺诺` 或 `你好 nono` 唤醒，也可以从右键菜单点击 `现在说话`。
@@ -208,13 +237,13 @@ dotnet build .\standalone\NoNoStandalone.csproj -c Release
 standalone\bin\Release\net48\NoNo-Standalone.exe
 ```
 
-构建完整 MSI 安装包：
+构建完整 MSI 和 EXE 安装包：
 
 ```powershell
 .\installer\build.ps1
 ```
 
-脚本会构建桌宠和 WiX 安装器，并将安装包输出到 `release` 目录。WiX SDK 和 .NET Framework 参考程序集会通过 NuGet 自动还原。
+脚本会构建桌宠、WiX MSI 和一键 EXE 安装器，并将 `NoNo-Desktop-Pet-1.0.5-x64.msi`、`NoNo-Desktop-Pet-Setup-1.0.5-x64.exe` 与便携版 EXE 输出到 `release` 目录。双击 EXE 只显示安装进度，不显示安装向导，完成后会自动启动诺诺。构建过程会提取 EXE 的内嵌 MSI 并核对 SHA-256。WiX SDK 和 .NET Framework 参考程序集会通过 NuGet 自动还原。
 
 ## 自检
 
@@ -223,7 +252,11 @@ standalone\bin\Release\net48\NoNo-Standalone.exe
 ```powershell
 .\standalone\bin\Release\net48\NoNo-Standalone.exe --self-test
 .\standalone\bin\Release\net48\NoNo-Standalone.exe --codex-computer-self-test
+.\standalone\bin\Release\net48\NoNo-Standalone.exe --screen-translation-self-test
+.\standalone\bin\Release\net48\NoNo-Standalone.exe --clipboard-ocr-self-test
 ```
+
+区域翻译深度自检会真实加载 PP-OCRv5、识别固定测试图，并通过本地伪服务验证 OpenAI 兼容响应和 `response_format` 降级逻辑。结果写入输出目录下的 `NoNo-ScreenTranslation.selftest.log`。
 
 语音协议自检：
 
@@ -267,6 +300,7 @@ standalone\bin\Release\net48\NoNo-Standalone.exe
 
 - API 密钥不会写入仓库或普通偏好设置文件。
 - 本地保存的云端模型 API 密钥使用 Windows DPAPI `CurrentUser` 加密。
+- 区域翻译截图默认只在内存中处理，发送给翻译服务的只有经过过滤的 OCR 文本。
 - 麦克风音频默认不保存、不上传。
 - 审计日志不记录文件正文、剪贴板正文或凭据内容。
 - 原始参考素材、生成任务记录、本机路径和模型缓存不会上传到仓库。
