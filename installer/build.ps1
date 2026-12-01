@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Version = "1.0.5"
+$Version = "1.0.7"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $standaloneProject = Join-Path $projectRoot "standalone\NoNoStandalone.csproj"

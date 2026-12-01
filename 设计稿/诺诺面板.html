@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>诺诺面板 · 交互设计稿</title>
+  <link rel="stylesheet" href="assets/panel.css">
+  <script src="assets/panel.js" defer></script>
+</head>
+<body>
+  <div class="window">
+    <header class="titlebar">
+      <div class="window-title"><img src="assets/pet-idle.png" alt="">诺诺面板</div>
+      <div class="title-actions" id="title-actions"></div>
+    </header>
+    <div class="workspace">
+      <aside class="sidebar">
+        <nav id="nav" aria-label="面板导航"></nav>
+        <div id="connection" class="sidebar-bottom"></div>
+      </aside>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <footer class="statusbar" id="statusbar"></footer>
+  </div>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

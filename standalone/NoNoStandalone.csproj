@@ -21,6 +21,12 @@
   <ItemGroup>
     <Compile Include="AssemblyInfo.cs" />
     <Compile Include="NoNoStandalone.cs" />
+    <Compile Include="PanelHost.cs" />
+    <EmbeddedResource Include="..\设计稿\诺诺面板.html" LogicalName="panel.index.html" />
+    <EmbeddedResource Include="..\设计稿\assets\panel.css" LogicalName="panel.assets.panel.css" />
+    <EmbeddedResource Include="..\设计稿\assets\panel.js" LogicalName="panel.assets.panel.js" />
+    <EmbeddedResource Include="..\设计稿\assets\pet-*.png" LogicalName="panel.assets.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="panel-native.js" LogicalName="panel.assets.panel-native.js" />
     <Compile Include="ClipboardOcr.cs" Condition="Exists('ClipboardOcr.cs')" />
     <Compile Include="VoiceAssistant.cs" Condition="Exists('VoiceAssistant.cs')" />
     <Compile Include="VoiceCommandRouter.cs" Condition="Exists('VoiceCommandRouter.cs')" />
@@ -52,6 +58,7 @@
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
     <Reference Include="WindowsBase" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.11.0.20250507" />
     <PackageReference Include="Sdcb.PaddleInference.runtime.win64.mkl" Version="3.3.1.70" />

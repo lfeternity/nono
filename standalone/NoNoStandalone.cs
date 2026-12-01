@@ -1379,14 +1379,15 @@ namespace NoNoStandalone
         {
             if (panelForm == null || panelForm.IsDisposed)
             {
-                panelForm = new FunctionalNoNoPanelForm(
-                    delegate(string stateId, bool onceThenIdle) { Play(stateId, onceThenIdle); },
-                    delegate { return codexMonitor.ForcePoll(); },
-                    delegate { return followCodexStatus; },
-                    delegate(bool enabled) { SetCodexFollow(enabled, true); },
-                    delegate { return petAppearance; },
-                    delegate(string appearanceId) { SetPetAppearance(PetAppearanceStore.Find(appearanceId), true); },
-                    delegate(IWin32Window owner) { OpenScreenTranslationSettings(owner); });
+                panelForm = new PanelHost(
+                    (stateId, onceThenIdle) => Play(stateId, onceThenIdle),
+                    () => codexMonitor.Current,
+                    () => codexMonitor.ForcePoll(),
+                    () => followCodexStatus,
+                    enabled => SetCodexFollow(enabled, true),
+                    () => petAppearance,
+                    appearanceId => SetPetAppearance(PetAppearanceStore.Find(appearanceId), true),
+                    ToggleScreenTranslationAsync);
                 panelForm.FormClosed += delegate { panelForm = null; };
             }
 
@@ -3056,6 +3057,14 @@ namespace NoNoStandalone
 
     internal sealed class FunctionalNoNoPanelForm : Form
     {
+        private const int OverviewPage = 0;
+        private const int LinksPage = 1;
+        private const int AppsPage = 2;
+        private const int ToolboxPage = 3;
+        private const int ClipboardPage = 4;
+        private const int NotesPage = 5;
+        private const int AppearancePage = 6;
+        private const int SettingsPage = 7;
         private readonly List<PanelFeature> features;
         private readonly List<Button> navButtons;
         private readonly Panel contentPanel;
@@ -3070,8 +3079,24 @@ namespace NoNoStandalone
         private readonly Action<IWin32Window> screenTranslationSettingsAction;
         private PanelTheme currentTheme;
         private Panel navPanel;
-        private Label brandLabel;
-        private Label panelSubtitleLabel;
+        private readonly List<Label> navigationHeadings = new List<Label>();
+        private readonly Func<Task> screenTranslationAction;
+        private readonly Func<CodexActivitySnapshot> overviewStatusProvider;
+        private readonly Timer overviewTimer;
+        private readonly Font overviewHeadingFont;
+        private readonly Font overviewEmphasisFont;
+        private Button connectionButton;
+        private StatusStrip panelStatusStrip;
+        private OverviewPetStage overviewArt;
+        private Label overviewStatus;
+        private Label overviewTitle;
+        private Label overviewDetail;
+        private Button overviewPrimary;
+        private TableLayoutPanel overviewClipboard;
+        private TableLayoutPanel overviewNotes;
+        private DateTime overviewWaveUntil;
+        private TabControl clipboardTabs;
+        private GroupBox petActionsGroup;
         private PerformanceCounter cpuCounter;
         private int selectedIndex;
         private Label cpuLabel;
@@ -3117,7 +3142,7 @@ namespace NoNoStandalone
         {
         }
 
-        public FunctionalNoNoPanelForm(Action<string, bool> petAction, Func<CodexActivitySnapshot> codexStatusProvider, Func<bool> codexFollowGetter, Action<bool> codexFollowSetter, Func<PetAppearance> petAppearanceGetter, Action<string> petAppearanceSetter, Action<IWin32Window> screenTranslationSettingsAction)
+        public FunctionalNoNoPanelForm(Action<string, bool> petAction, Func<CodexActivitySnapshot> codexStatusProvider, Func<bool> codexFollowGetter, Action<bool> codexFollowSetter, Func<PetAppearance> petAppearanceGetter, Action<string> petAppearanceSetter, Action<IWin32Window> screenTranslationSettingsAction, Func<Task> screenTranslationAction = null, Func<CodexActivitySnapshot> overviewStatusProvider = null)
         {
             this.petAction = petAction;
             this.codexStatusProvider = codexStatusProvider;
@@ -3126,6 +3151,8 @@ namespace NoNoStandalone
             this.petAppearanceGetter = petAppearanceGetter;
             this.petAppearanceSetter = petAppearanceSetter;
             this.screenTranslationSettingsAction = screenTranslationSettingsAction;
+            this.screenTranslationAction = screenTranslationAction;
+            this.overviewStatusProvider = overviewStatusProvider ?? codexStatusProvider;
             features = new List<PanelFeature>();
             navButtons = new List<Button>();
             ClipboardSessionHistory.EnsureLoaded();
@@ -3142,10 +3169,13 @@ namespace NoNoStandalone
             ShowInTaskbar = true;
             TopMost = false;
             MinimumSize = new Size(940, 620);
-            Size = new Size(1080, 720);
+            Size = new Size(1220, 790);
             BackColor = currentTheme.WindowBack;
             Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
 
+            overviewHeadingFont = new Font(Font.FontFamily, 23F, FontStyle.Bold);
+            overviewEmphasisFont = new Font(Font.FontFamily, 10F, FontStyle.Bold);
+            features.Add(new PanelFeature("总览", "Codex 状态和常用工具", PanelGlyph.Home, "查看状态与最近内容。"));
             features.Add(new PanelFeature("网址直达", "保存关键词与网址", PanelGlyph.Link, "保存常用网页入口。"));
             features.Add(new PanelFeature("应用启动", "保存关键词与目标", PanelGlyph.App, "保存程序、路径、命令或网址。"));
             features.Add(new PanelFeature("工具箱", "系统、取色、端口进程", PanelGlyph.Tool, "查看系统信息并处理端口或进程。"));
@@ -3157,53 +3187,64 @@ namespace NoNoStandalone
             TableLayoutPanel shell = new TableLayoutPanel();
             shell.Dock = DockStyle.Fill;
             shell.ColumnCount = 2;
-            shell.RowCount = 1;
-            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220F));
+            shell.RowCount = 2;
+            shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
+            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 208F));
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             shell.BackColor = BackColor;
             Controls.Add(shell);
 
             navPanel = new Panel();
             navPanel.Dock = DockStyle.Fill;
-            navPanel.Padding = new Padding(14, 16, 14, 16);
+            navPanel.Padding = new Padding(12, 15, 12, 12);
+            navPanel.Margin = Padding.Empty;
             navPanel.BackColor = currentTheme.NavBack;
             shell.Controls.Add(navPanel, 0, 0);
 
-            brandLabel = new Label();
-            brandLabel.Text = "诺诺";
-            brandLabel.ForeColor = currentTheme.HeaderText;
-            brandLabel.Font = new Font(Font.FontFamily, 13F, FontStyle.Bold);
-            brandLabel.Dock = DockStyle.Top;
-            brandLabel.Height = 28;
-            navPanel.Controls.Add(brandLabel);
-
-            panelSubtitleLabel = new Label();
-            panelSubtitleLabel.Text = "桌面控制面板";
-            panelSubtitleLabel.ForeColor = currentTheme.MutedText;
-            panelSubtitleLabel.Dock = DockStyle.Top;
-            panelSubtitleLabel.Height = 24;
-            navPanel.Controls.Add(panelSubtitleLabel);
-
-            FlowLayoutPanel navList = new FlowLayoutPanel();
-            navList.Dock = DockStyle.Fill;
-            navList.Top = 62;
-            navList.FlowDirection = FlowDirection.TopDown;
-            navList.WrapContents = false;
-            navList.AutoScroll = true;
-            navList.Padding = new Padding(0, 18, 0, 0);
+            FlowLayoutPanel navList = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, AutoScroll = true, BackColor = currentTheme.NavBack
+            };
             navPanel.Controls.Add(navList);
+            connectionButton = OverviewButton("", delegate { SelectFeature(SettingsPage); }, false);
+            connectionButton.Name = "codexConnection";
+            connectionButton.AccessibleName = "Codex 联动设置";
+            connectionButton.Dock = DockStyle.Bottom;
+            connectionButton.AutoSize = false;
+            connectionButton.Height = 48;
+            connectionButton.TextAlign = ContentAlignment.MiddleLeft;
+            navPanel.Controls.Add(connectionButton);
             navList.BringToFront();
 
             for (int i = 0; i < features.Count; i++)
             {
+                if (i == OverviewPage || i == AppearancePage)
+                {
+                    Label heading = OverviewLabel(i == OverviewPage ? "工作台" : "偏好设置", currentTheme.MutedText, false, currentTheme.NavBack);
+                    heading.Width = 160;
+                    heading.Height = i == OverviewPage ? 24 : 30;
+                    heading.Margin = new Padding(10, i == OverviewPage ? 0 : 6, 0, 0);
+                    navigationHeadings.Add(heading);
+                    navList.Controls.Add(heading);
+                }
+
                 Button button = CreateNavButton(features[i], i);
                 navButtons.Add(button);
                 navList.Controls.Add(button);
             }
 
+            panelStatusStrip = new StatusStrip { SizingGrip = false, Dock = DockStyle.Fill, RenderMode = ToolStripRenderMode.System };
+            panelStatusStrip.Items.Add(new ToolStripStatusLabel("本地面板") { Spring = true, TextAlign = ContentAlignment.MiddleLeft });
+            panelStatusStrip.Items.Add(new ToolStripStatusLabel());
+            shell.Controls.Add(panelStatusStrip, 0, 1);
+            shell.SetColumnSpan(panelStatusStrip, 2);
+
             contentPanel = new Panel();
             contentPanel.Dock = DockStyle.Fill;
-            contentPanel.Padding = new Padding(18);
+            contentPanel.Padding = new Padding(24, 18, 20, 14);
+            contentPanel.Margin = new Padding(1, 0, 0, 0);
             contentPanel.BackColor = currentTheme.ContentBack;
             shell.Controls.Add(contentPanel, 1, 0);
 
@@ -3215,7 +3256,11 @@ namespace NoNoStandalone
             clipboardTimer.Interval = 900;
             clipboardTimer.Tick += delegate { CaptureClipboardSnapshot(); };
 
-            SelectFeature(0);
+            overviewTimer = new Timer { Interval = 500 };
+            overviewTimer.Tick += delegate { RefreshOverviewStatus(); };
+            overviewTimer.Start();
+            ApplyPanelTheme();
+            SelectFeature(OverviewPage);
         }
 
         protected override async void OnShown(EventArgs e)
@@ -3252,7 +3297,7 @@ namespace NoNoStandalone
             }
 
             cpuCounter = initializedCounter;
-            if (selectedIndex == 2)
+            if (selectedIndex == ToolboxPage)
             {
                 RefreshSystemInfo();
             }
@@ -3262,6 +3307,7 @@ namespace NoNoStandalone
         {
             if (disposing)
             {
+                overviewTimer.Dispose();
                 systemTimer.Dispose();
                 clipboardTimer.Dispose();
                 ClipboardSessionHistory.Changed -= OnClipboardSessionHistoryChanged;
@@ -3278,6 +3324,11 @@ namespace NoNoStandalone
             }
 
             base.Dispose(disposing);
+            if (disposing)
+            {
+                overviewHeadingFont.Dispose();
+                overviewEmphasisFont.Dispose();
+            }
         }
 
         private void OnClipboardSessionHistoryChanged(object sender, EventArgs e)
@@ -3300,9 +3351,13 @@ namespace NoNoStandalone
                 return;
             }
 
-            if (selectedIndex == 3)
+            if (selectedIndex == ClipboardPage)
             {
                 PopulateClipboardLists();
+            }
+            else if (selectedIndex == OverviewPage && overviewClipboard != null && !overviewClipboard.IsDisposed)
+            {
+                RefreshOverviewClipboard();
             }
         }
 
@@ -3349,9 +3404,9 @@ namespace NoNoStandalone
             SidebarNavButton button = new SidebarNavButton(feature);
             button.SetTheme(currentTheme);
             button.Tag = index;
-            button.Width = 186;
-            button.Height = 58;
-            button.Margin = new Padding(0, 0, 0, 9);
+            button.Width = 182;
+            button.Height = 40;
+            button.Margin = new Padding(0, 0, 0, 3);
             button.Click += delegate(object sender, EventArgs e)
             {
                 SelectFeature((int)((Button)sender).Tag);
@@ -3372,71 +3427,504 @@ namespace NoNoStandalone
                 }
             }
 
-            systemTimer.Enabled = index == 2;
-            clipboardTimer.Enabled = index == 3;
-            if (index == 0)
+            systemTimer.Enabled = index == ToolboxPage;
+            clipboardTimer.Enabled = index == ClipboardPage;
+            switch (index)
             {
-                BuildQuickEntryView(false);
-            }
-            else if (index == 1)
-            {
-                BuildQuickEntryView(true);
-            }
-            else if (index == 2)
-            {
-                BuildToolView();
-            }
-            else if (index == 3)
-            {
-                BuildClipboardView();
-                CaptureClipboardSnapshot();
-            }
-            else if (index == 4)
-            {
-                BuildNotesView();
-            }
-            else if (index == 5)
-            {
-                BuildAppearanceView();
-            }
-            else
-            {
-                BuildSettingsView();
+                case OverviewPage:
+                    BuildOverview();
+                    break;
+                case LinksPage:
+                case AppsPage:
+                    BuildQuickEntryView(index == AppsPage);
+                    break;
+                case ToolboxPage:
+                    BuildToolView();
+                    break;
+                case ClipboardPage:
+                    BuildClipboardView();
+                    CaptureClipboardSnapshot();
+                    break;
+                case NotesPage:
+                    BuildNotesView();
+                    break;
+                case AppearancePage:
+                    BuildAppearanceView();
+                    break;
+                case SettingsPage:
+                    BuildSettingsView();
+                    break;
             }
 
             ApplyThemeToControl(contentPanel);
         }
 
+        private void BuildOverview()
+        {
+            Panel body = BeginPage("总览", "查看诺诺与 Codex 状态，打开常用桌面工具。");
+            body.AutoScroll = true;
+            TableLayoutPanel dashboard = new TableLayoutPanel();
+            dashboard.Name = "overviewDashboard";
+            dashboard.Dock = DockStyle.Top;
+            dashboard.AutoSize = true;
+            dashboard.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            dashboard.ColumnCount = 1;
+            dashboard.RowCount = 4;
+            dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 224F));
+            dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 100F));
+            dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 164F));
+            body.Controls.Add(dashboard);
+
+            Panel hero = new Panel();
+            hero.Dock = DockStyle.Fill;
+            hero.Margin = new Padding(0, 0, 0, 8);
+            hero.BackColor = currentTheme.NavSelected;
+            overviewArt = new OverviewPetStage(currentTheme);
+            overviewArt.Dock = DockStyle.Right;
+            overviewArt.Width = 242;
+            hero.Controls.Add(overviewArt);
+
+            Panel copy = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 0, 6, 0), BackColor = hero.BackColor };
+            hero.Controls.Add(copy);
+            copy.BringToFront();
+            overviewStatus = OverviewLabel("", currentTheme.Accent, true, hero.BackColor);
+            overviewStatus.Bounds = new Rectangle(20, 20, 360, 22);
+            overviewTitle = OverviewLabel("", currentTheme.HeaderText, true, hero.BackColor);
+            overviewTitle.Font = overviewHeadingFont;
+            overviewTitle.Bounds = new Rectangle(20, 49, 420, 43);
+            overviewDetail = OverviewLabel("", currentTheme.MutedText, false, hero.BackColor);
+            overviewDetail.Bounds = new Rectangle(20, 99, 420, 42);
+            overviewStatus.Anchor = overviewTitle.Anchor = overviewDetail.Anchor = AnchorStyles.None;
+            copy.Controls.Add(overviewStatus);
+            copy.Controls.Add(overviewTitle);
+            copy.Controls.Add(overviewDetail);
+            copy.Resize += delegate
+            {
+                int width = Math.Max(0, copy.ClientSize.Width - 30);
+                overviewStatus.SetBounds(20, 20, width, 22);
+                overviewTitle.SetBounds(20, 49, width, 43);
+                overviewDetail.SetBounds(20, 99, width, 42);
+            };
+
+            FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 56, WrapContents = false, BackColor = hero.BackColor };
+            overviewPrimary = OverviewButton("打个招呼", delegate
+            {
+                try
+                {
+                    if (overviewPrimary.Text == "打个招呼")
+                    {
+                        petAction("waving", true);
+                        overviewArt.SetFrame("waving", CurrentPanelPetAppearance());
+                        overviewWaveUntil = DateTime.UtcNow.AddMilliseconds(650);
+                        overviewArt.AccessibleName = "诺诺正在打招呼";
+                    }
+                    else
+                    {
+                        SelectFeature(SettingsPage);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "执行宠物动作失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }, true);
+            actions.Controls.Add(overviewPrimary);
+            actions.Controls.Add(OverviewButton("宠物动作", OpenPetActions, false));
+            copy.Controls.Add(actions);
+            actions.BringToFront();
+            dashboard.Controls.Add(hero, 0, 0);
+            dashboard.Controls.Add(OverviewLabel("快捷工具", currentTheme.HeaderText, true, currentTheme.ContentBack), 0, 1);
+
+            TableLayoutPanel shortcuts = OverviewColumns(4);
+            Button translate = OverviewTile("翻译框选", "识别并翻译选区文字", "⌖", async delegate
+            {
+                try
+                {
+                    await screenTranslationAction();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "区域翻译失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            });
+            translate.Enabled = screenTranslationAction != null;
+            shortcuts.Controls.Add(translate, 0, 0);
+            shortcuts.Controls.Add(OverviewTile("屏幕取色", "拾取并复制颜色值", "◉", delegate { SelectFeature(ToolboxPage); StartColorPicking(); }), 1, 0);
+            shortcuts.Controls.Add(OverviewTile("图片识别", "提取剪贴板图片文字", "▧", delegate { OpenOverviewClipboard(true, null); }), 2, 0);
+            shortcuts.Controls.Add(OverviewTile("新建便签", "快速记录想法和待办", "+", delegate { SelectFeature(NotesPage); CreateNote(NotesStore.Root); }), 3, 0);
+            dashboard.Controls.Add(shortcuts, 0, 2);
+
+            TableLayoutPanel recent = OverviewColumns(2);
+            overviewClipboard = OverviewRecentCard("最近剪贴板", delegate { SelectFeature(ClipboardPage); });
+            overviewNotes = OverviewRecentCard("最近便签", delegate { SelectFeature(NotesPage); });
+            recent.Controls.Add(overviewClipboard, 0, 0);
+            recent.Controls.Add(overviewNotes, 1, 0);
+            dashboard.Controls.Add(recent, 0, 3);
+            overviewWaveUntil = DateTime.MinValue;
+            RefreshOverviewStatus();
+            RefreshOverviewClipboard();
+            RefreshOverviewNotes();
+        }
+
+        private PanelTheme ToggleOverviewTheme()
+        {
+            return currentTheme.Id == "nono-dark" ? PanelThemeStore.Find("sea-mist") : PanelThemeStore.DefaultTheme;
+        }
+
+        private Label OverviewLabel(string text, Color foreground, bool bold, Color background)
+        {
+            return new Label
+            {
+                Text = text, ForeColor = foreground, BackColor = background, AutoEllipsis = true,
+                Font = bold ? overviewEmphasisFont : Font, Dock = DockStyle.None,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+        }
+
+        private Button OverviewButton(string text, Action action, bool primary)
+        {
+            Button button = new Button
+            {
+                Text = text, AutoSize = true, Height = 34, Cursor = Cursors.Hand,
+                FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
+                ForeColor = primary ? (currentTheme.Id == "nono-dark" ? Color.FromArgb(16, 37, 34) : Color.White) : currentTheme.Text,
+                BackColor = primary ? currentTheme.Accent : currentTheme.ButtonBack,
+                Margin = new Padding(0, 0, 8, 0), Padding = new Padding(6, 0, 6, 0)
+            };
+            button.FlatAppearance.BorderColor = primary ? currentTheme.Accent : currentTheme.Border;
+            if (!primary) button.FlatAppearance.MouseOverBackColor = currentTheme.NavHot;
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private Button OverviewTile(string title, string subtitle, string glyph, Action action)
+        {
+            Button button = new OverviewShortcutButton(title, subtitle, glyph, currentTheme);
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private TableLayoutPanel OverviewColumns(int count)
+        {
+            TableLayoutPanel result = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = count, RowCount = 1, Margin = Padding.Empty };
+            for (int i = 0; i < count; i++)
+            {
+                result.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / count));
+            }
+            return result;
+        }
+
+        private TableLayoutPanel OverviewRecentCard(string title, Action open)
+        {
+            TableLayoutPanel card = new TableLayoutPanel
+            {
+                ColumnCount = 2, RowCount = 3, BackColor = currentTheme.CardBack,
+                Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 0), Padding = new Padding(10)
+            };
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 37F));
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 45F));
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 45F));
+            Label label = OverviewLabel(title, currentTheme.HeaderText, true, currentTheme.CardBack);
+            label.Dock = DockStyle.Fill;
+            card.Controls.Add(label, 0, 0);
+            card.Controls.Add(OverviewButton("查看全部 ›", open, false), 1, 0);
+            return card;
+        }
+
+        private void ClearOverviewRows(TableLayoutPanel card)
+        {
+            for (int i = card.Controls.Count - 1; i >= 0; i--)
+            {
+                Control control = card.Controls[i];
+                if (card.GetRow(control) > 0) control.Dispose();
+            }
+        }
+
+        private void AddOverviewRow(TableLayoutPanel card, int row, string title, string detail, Action open)
+        {
+            if (open == null)
+            {
+                Label label = OverviewLabel(title, currentTheme.MutedText, false, currentTheme.CardBack);
+                label.Dock = DockStyle.Fill;
+                card.Controls.Add(label, 0, row);
+                card.SetColumnSpan(label, 2);
+                return;
+            }
+
+            Button button = OverviewButton(title + "\n" + detail, open, false);
+            button.AutoSize = false;
+            button.AccessibleName = title;
+            button.TextAlign = ContentAlignment.MiddleLeft;
+            button.Dock = DockStyle.Fill;
+            button.BackColor = currentTheme.CardBack;
+            button.FlatAppearance.BorderSize = 0;
+            card.Controls.Add(button, 0, row);
+            card.SetColumnSpan(button, 2);
+        }
+
+        private void RefreshOverviewClipboard()
+        {
+            ClearOverviewRows(overviewClipboard);
+            List<ClipboardHistoryItem> items = ClipboardSessionHistory.GetTextItems();
+            items.AddRange(ClipboardSessionHistory.GetImageItems());
+            items.Sort(delegate(ClipboardHistoryItem a, ClipboardHistoryItem b) { return b.CreatedAt.CompareTo(a.CreatedAt); });
+            for (int i = 0; i < Math.Min(items.Count, 2); i++)
+            {
+                ClipboardHistoryItem item = items[i];
+                bool image = item.Kind == "图片";
+                string title = image ? "剪贴板图片" : Preview(item.Text ?? "");
+                AddOverviewRow(overviewClipboard, i + 1, title, item.Kind + " · " + item.CreatedAt.ToString("HH:mm"), delegate { OpenOverviewClipboard(image, item.Signature); });
+            }
+            if (items.Count == 0)
+            {
+                AddOverviewRow(overviewClipboard, 1, "本次开机暂无剪贴板记录", "", null);
+            }
+        }
+
+        private void RefreshOverviewNotes()
+        {
+            FileInfo[] notes;
+            try
+            {
+                notes = NotesStore.GetRecentNotes(2);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+            {
+                AddOverviewRow(overviewNotes, 1, "暂时无法读取便签目录", "", null);
+                return;
+            }
+
+            for (int i = 0; i < notes.Length; i++)
+            {
+                FileInfo note = notes[i];
+                AddOverviewRow(overviewNotes, i + 1, Path.GetFileNameWithoutExtension(note.Name), note.Directory.Name + " · " + note.LastWriteTime.ToString("MM-dd HH:mm"), delegate
+                {
+                    SelectFeature(NotesPage);
+                    TreeNode node = FindOverviewNote(notesTree.Nodes, note.FullName);
+                    if (node != null)
+                    {
+                        notesTree.SelectedNode = node;
+                        node.EnsureVisible();
+                    }
+                });
+            }
+            if (notes.Length == 0)
+            {
+                AddOverviewRow(overviewNotes, 1, "暂无便签，可从上方新建", "", null);
+            }
+        }
+
+        private static TreeNode FindOverviewNote(TreeNodeCollection nodes, string path)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                NoteNodeInfo info = node.Tag as NoteNodeInfo;
+                if (info != null && !info.IsDirectory && String.Equals(info.Path, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    return node;
+                }
+                TreeNode descendant = FindOverviewNote(node.Nodes, path);
+                if (descendant != null) return descendant;
+            }
+            return null;
+        }
+
+        private void OpenOverviewClipboard(bool image, string signature)
+        {
+            SelectFeature(ClipboardPage);
+            clipboardTabs.SelectedIndex = image ? 1 : 0;
+            ListView list = image ? imageClipboardList : textClipboardList;
+            foreach (ListViewItem entry in list.Items)
+            {
+                ClipboardHistoryItem item = (ClipboardHistoryItem)entry.Tag;
+                if (signature == null || String.Equals(item.Signature, signature, StringComparison.Ordinal))
+                {
+                    entry.Selected = true;
+                    entry.EnsureVisible();
+                    break;
+                }
+            }
+        }
+
+        private PetAppearance CurrentPanelPetAppearance()
+        {
+            return petAppearanceGetter == null ? PetAppearanceStore.Load() : petAppearanceGetter();
+        }
+
+        private void RefreshOverviewStatus()
+        {
+            UpdatePanelSidebar();
+            if (selectedIndex != OverviewPage || overviewStatus == null || overviewStatus.IsDisposed) return;
+            CodexActivitySnapshot snapshot = overviewStatusProvider == null ? null : overviewStatusProvider();
+            string state = snapshot == null ? "idle" : snapshot.StateId;
+            string title = "诺诺在待命";
+            string detail = snapshot == null ? "当前没有可用的 Codex 状态。" : "你可以试试让诺诺打个招呼。";
+            switch (state)
+            {
+                case "running": title = "Codex 正在工作"; detail = "你可以继续使用面板上的常用工具。"; break;
+                case "waiting": title = "Codex 在等你"; detail = "回到 Codex 查看待回复或待确认的请求。"; break;
+                case "review": title = "有结果待检查"; detail = "回到 Codex 查看本次任务的结果。"; break;
+                case "failed": title = "Codex 遇到了问题"; detail = "回到 Codex 查看错误详情。"; break;
+            }
+            overviewStatus.Text = "Codex 状态  ·  " + (snapshot == null ? "未连接" : snapshot.Label);
+            overviewTitle.Text = title;
+            overviewDetail.Text = detail;
+            bool idle = state == "idle";
+            overviewPrimary.Text = idle ? "打个招呼" : "查看联动";
+            overviewPrimary.Enabled = !idle || petAction != null;
+            string indicator = DateTime.UtcNow < overviewWaveUntil ? "waving" : state;
+            if (indicator != "waving") overviewArt.AccessibleName = snapshot == null ? "诺诺待机形象" : "诺诺 · " + snapshot.Label;
+            overviewArt.SetFrame(indicator, CurrentPanelPetAppearance());
+        }
+
+        private void UpdatePanelSidebar()
+        {
+            string status = codexFollowGetter == null ? "未连接" : codexFollowGetter() ? "自动跟随已开启" : "自动跟随已关闭";
+            if (connectionButton != null)
+            {
+                connectionButton.Text = "Codex 联动\n" + status;
+            }
+            if (panelStatusStrip != null)
+            {
+                panelStatusStrip.Items[1].Text = "Codex 联动 · " + status;
+            }
+        }
+
+        private void OpenPetActions()
+        {
+            SelectFeature(SettingsPage);
+            if (petActionsGroup != null)
+            {
+                ScrollableControl scroller = petActionsGroup.Parent.Parent as ScrollableControl;
+                if (scroller != null) scroller.ScrollControlIntoView(petActionsGroup);
+                petActionsGroup.SelectNextControl(null, true, true, true, false);
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.K))
+            {
+                ShowPanelSearch();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void ShowPanelSearch()
+        {
+            using (Form search = new Form())
+            {
+                search.Text = "查找功能";
+                search.Font = Font;
+                search.BackColor = currentTheme.ContentBack;
+                search.StartPosition = FormStartPosition.CenterParent;
+                search.FormBorderStyle = FormBorderStyle.FixedDialog;
+                search.ShowInTaskbar = false;
+                search.MaximizeBox = search.MinimizeBox = false;
+                search.ClientSize = new Size(420, 294);
+                search.Padding = new Padding(12);
+                TextBox query = new TextBox { Dock = DockStyle.Top, AccessibleName = "搜索页面", BackColor = currentTheme.InputBack, ForeColor = currentTheme.Text };
+                ListBox matches = new ListBox { Dock = DockStyle.Fill, BackColor = currentTheme.CardBack, ForeColor = currentTheme.Text };
+                search.Controls.Add(matches);
+                search.Controls.Add(query);
+
+                List<PanelFeature> shown = new List<PanelFeature>();
+                Action filter = delegate
+                {
+                    matches.Items.Clear();
+                    shown.Clear();
+                    foreach (PanelFeature feature in features)
+                    {
+                        if ((feature.Title + " " + feature.Subtitle).IndexOf(query.Text.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0)
+                        {
+                            matches.Items.Add(feature.Title + "  ·  " + feature.Subtitle);
+                            shown.Add(feature);
+                        }
+                    }
+                    if (matches.Items.Count > 0) matches.SelectedIndex = 0;
+                };
+                Action open = delegate
+                {
+                    if (matches.SelectedIndex < 0) return;
+                    PanelFeature match = shown[matches.SelectedIndex];
+                    search.Close();
+                    SelectFeature(features.IndexOf(match));
+                };
+                query.TextChanged += delegate { filter(); };
+                matches.DoubleClick += delegate { open(); };
+                search.KeyPreview = true;
+                search.KeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.KeyCode == Keys.Escape) search.Close();
+                    else if (e.KeyCode == Keys.Enter) open();
+                    else if (e.KeyCode == Keys.Down && query.Focused && matches.Items.Count > 0) matches.Focus();
+                    else return;
+                    e.SuppressKeyPress = true;
+                };
+                filter();
+                search.ActiveControl = query;
+                search.ShowDialog(this);
+            }
+        }
+
         private Panel BeginPage(string title, string subtitle)
         {
-            contentPanel.Controls.Clear();
+            while (contentPanel.Controls.Count > 0)
+            {
+                contentPanel.Controls[0].Dispose();
+            }
             TableLayoutPanel page = new TableLayoutPanel();
             page.Dock = DockStyle.Fill;
             page.ColumnCount = 1;
-            page.RowCount = 3;
-            page.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
-            page.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            page.RowCount = 4;
+            page.RowStyles.Add(new RowStyle(SizeType.Absolute, 24F));
+            page.RowStyles.Add(new RowStyle(SizeType.Absolute, 43F));
+            page.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
             page.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             page.BackColor = currentTheme.ContentBack;
             contentPanel.Controls.Add(page);
 
+            Label breadcrumb = OverviewLabel("诺诺面板  ›  " + title, currentTheme.MutedText, false, currentTheme.ContentBack);
+            breadcrumb.Dock = DockStyle.Fill;
+            page.Controls.Add(breadcrumb, 0, 0);
+
             Label titleLabel = new Label();
             titleLabel.Text = title;
             titleLabel.Dock = DockStyle.Fill;
-            titleLabel.Font = new Font(Font.FontFamily, 15F, FontStyle.Bold);
+            titleLabel.Font = overviewHeadingFont;
             titleLabel.ForeColor = currentTheme.HeaderText;
-            page.Controls.Add(titleLabel, 0, 0);
+            TableLayoutPanel heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            heading.Controls.Add(titleLabel, 0, 0);
+            if (selectedIndex == OverviewPage)
+            {
+                FlowLayoutPanel controls = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Fill, Width = 247, AutoSize = true, FlowDirection = FlowDirection.LeftToRight,
+                    WrapContents = false, Name = "overviewHeaderActions"
+                };
+                controls.Controls.Add(OverviewButton("查找功能   Ctrl + K", ShowPanelSearch, false));
+                controls.Controls.Add(OverviewButton(currentTheme.Id == "nono-dark" ? "浅色" : "深色", delegate { SetPanelTheme(ToggleOverviewTheme()); }, false));
+                heading.Controls.Add(controls, 1, 0);
+            }
+            page.Controls.Add(heading, 0, 1);
 
             Label subtitleLabel = new Label();
             subtitleLabel.Text = subtitle;
             subtitleLabel.Dock = DockStyle.Fill;
             subtitleLabel.ForeColor = currentTheme.MutedText;
-            page.Controls.Add(subtitleLabel, 0, 1);
+            page.Controls.Add(subtitleLabel, 0, 2);
 
             Panel body = new Panel();
             body.Dock = DockStyle.Fill;
             body.BackColor = currentTheme.ContentBack;
-            page.Controls.Add(body, 0, 2);
+            page.Controls.Add(body, 0, 3);
             return body;
         }
 
@@ -3960,6 +4448,7 @@ namespace NoNoStandalone
             tabs.TabPages.Add(textPage);
             tabs.TabPages.Add(imagePage);
             split.Panel1.Controls.Add(tabs);
+            clipboardTabs = tabs;
 
             textClipboardList = CreateDetailsList();
             textClipboardList.Columns.Add("时间", 135);
@@ -4064,7 +4553,7 @@ namespace NoNoStandalone
             {
             }
 
-            if (captured && selectedIndex == 3)
+            if (captured && selectedIndex == ClipboardPage)
             {
                 PopulateClipboardLists();
             }
@@ -4416,7 +4905,7 @@ namespace NoNoStandalone
 
         private void LoadNotesTree()
         {
-            if (notesTree == null)
+            if (notesTree == null || notesTree.IsDisposed)
             {
                 return;
             }
@@ -4535,22 +5024,24 @@ namespace NoNoStandalone
 
         private void CreateNote(string directory)
         {
-            NoteEditorDialog dialog = new NoteEditorDialog("创建便签", "", "");
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            using (NoteEditorDialog dialog = new NoteEditorDialog("创建便签", "", ""))
             {
-                return;
-            }
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
 
-            string name = PanelStorage.SafeFileName(dialog.NoteTitle);
-            if (String.IsNullOrWhiteSpace(name))
-            {
-                name = "未命名便签";
-            }
+                string name = PanelStorage.SafeFileName(dialog.NoteTitle);
+                if (String.IsNullOrWhiteSpace(name))
+                {
+                    name = "未命名便签";
+                }
 
-            string path = NotesStore.UniqueNotePath(directory, name);
-            File.WriteAllText(path, dialog.NoteContent ?? "", Encoding.UTF8);
-            NotesStore.RegisterNote(path);
-            LoadNotesTree();
+                string path = NotesStore.UniqueNotePath(directory, name);
+                File.WriteAllText(path, dialog.NoteContent ?? "", Encoding.UTF8);
+                NotesStore.RegisterNote(path);
+                LoadNotesTree();
+            }
         }
 
         private void EditNote(string path)
@@ -4726,18 +5217,27 @@ namespace NoNoStandalone
                 navPanel.BackColor = currentTheme.NavBack;
             }
 
-            if (brandLabel != null)
+            foreach (Label heading in navigationHeadings)
             {
-                brandLabel.ForeColor = currentTheme.HeaderText;
-                brandLabel.BackColor = currentTheme.NavBack;
+                heading.ForeColor = currentTheme.MutedText;
+                heading.BackColor = currentTheme.NavBack;
             }
 
-            if (panelSubtitleLabel != null)
+            if (connectionButton != null)
             {
-                panelSubtitleLabel.ForeColor = currentTheme.MutedText;
-                panelSubtitleLabel.BackColor = currentTheme.NavBack;
+                connectionButton.BackColor = currentTheme.NavNormal;
+                connectionButton.ForeColor = currentTheme.Text;
+                connectionButton.FlatAppearance.BorderColor = currentTheme.Border;
+                connectionButton.FlatAppearance.MouseOverBackColor = currentTheme.NavHot;
             }
 
+            if (panelStatusStrip != null)
+            {
+                panelStatusStrip.BackColor = currentTheme.WindowBack;
+                panelStatusStrip.ForeColor = currentTheme.MutedText;
+            }
+
+            UpdatePanelSidebar();
             if (contentPanel != null)
             {
                 contentPanel.BackColor = currentTheme.ContentBack;
@@ -4760,7 +5260,7 @@ namespace NoNoStandalone
                 return;
             }
 
-            if (root is AppearanceThemeTile)
+            if (root is AppearanceThemeTile || root.Name == "overviewDashboard" || root.Name == "overviewHeaderActions")
             {
                 return;
             }
@@ -4770,7 +5270,7 @@ namespace NoNoStandalone
                 root.BackColor = currentTheme.InputBack;
                 root.ForeColor = currentTheme.Text;
             }
-            else if (root is ListView)
+            else if (root is ListView || root is TreeView)
             {
                 root.BackColor = currentTheme.InputBack;
                 root.ForeColor = currentTheme.Text;
@@ -4798,6 +5298,10 @@ namespace NoNoStandalone
             else if (root is Label)
             {
                 root.BackColor = currentTheme.ContentBack;
+                if (root.ForeColor.GetBrightness() < 0.5F && currentTheme.Id == "nono-dark")
+                {
+                    root.ForeColor = currentTheme.Text;
+                }
             }
             else if (root is Panel || root is TableLayoutPanel || root is FlowLayoutPanel || root is SplitContainer)
             {
@@ -4840,7 +5344,7 @@ namespace NoNoStandalone
             };
             layout.Controls.Add(startupCheck, 0, 0);
 
-            GroupBox petActionsGroup = new GroupBox();
+            petActionsGroup = new GroupBox();
             petActionsGroup.Text = "宠物动作";
             petActionsGroup.Width = 760;
             petActionsGroup.Height = 112;
@@ -6362,6 +6866,14 @@ namespace NoNoStandalone
 
         public static readonly PanelTheme[] All = new PanelTheme[]
         {
+            new PanelTheme(
+                "nono-dark", "诺诺深色", "青色强调与低亮度界面。",
+                Color.FromArgb(16, 23, 31), Color.FromArgb(19, 28, 37),
+                Color.FromArgb(16, 24, 32), Color.FromArgb(16, 24, 32), Color.FromArgb(35, 52, 67),
+                Color.FromArgb(25, 58, 59), Color.FromArgb(57, 105, 108),
+                Color.FromArgb(25, 37, 48), Color.FromArgb(19, 30, 40), Color.FromArgb(30, 44, 56),
+                Color.FromArgb(41, 57, 69), Color.FromArgb(238, 244, 247), Color.FromArgb(238, 244, 247),
+                Color.FromArgb(166, 182, 195), Color.FromArgb(114, 230, 219), Color.FromArgb(27, 63, 75)),
             new PanelTheme(
                 "sea-mist",
                 "海雾蓝",
@@ -7948,6 +8460,28 @@ $result.Text";
             }
 
             return directories.ToArray();
+        }
+
+        public static FileInfo[] GetRecentNotes(int count)
+        {
+            string root = NormalizeDirectoryPath(Root);
+            List<FileInfo> notes = new List<FileInfo>();
+            foreach (string[] entry in PanelStorage.LoadRows(PanelStorage.NotesIndexFile))
+            {
+                if (!IsEntry(entry, root, NoteEntryKind))
+                {
+                    continue;
+                }
+
+                string path = ResolveEntryPath(root, entry[2]);
+                if (!String.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    notes.Add(new FileInfo(path));
+                }
+            }
+
+            notes.Sort(delegate(FileInfo a, FileInfo b) { return b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc); });
+            return notes.GetRange(0, Math.Min(count, notes.Count)).ToArray();
         }
 
         public static FileInfo[] GetManagedNotes(string directory)
@@ -10997,7 +11531,8 @@ $result.Text";
         Note,
         Appearance,
         Settings,
-        Keyboard
+        Keyboard,
+        Home
     }
 
     internal enum WindowButtonKind
@@ -11375,6 +11910,162 @@ $result.Text";
 
     }
 
+    internal sealed class OverviewShortcutButton : Button
+    {
+        private readonly string subtitle;
+        private readonly string glyph;
+        private readonly PanelTheme theme;
+
+        public OverviewShortcutButton(string title, string subtitle, string glyph, PanelTheme theme)
+        {
+            Text = title;
+            AccessibleName = title;
+            AccessibleDescription = subtitle;
+            this.subtitle = subtitle;
+            this.glyph = glyph;
+            this.theme = theme;
+            Cursor = Cursors.Hand;
+            Dock = DockStyle.Fill;
+            Margin = new Padding(0, 0, 8, 12);
+            FlatStyle = FlatStyle.Flat;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Parent.BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+            bool hot = Enabled && (ClientRectangle.Contains(PointToClient(MousePosition)) || Focused);
+            using (GraphicsPath rounded = NoNoPanelForm.RoundedRect(bounds, 9))
+            using (SolidBrush card = new SolidBrush(hot ? theme.NavHot : theme.CardBack))
+            using (Pen border = new Pen(hot ? theme.NavSelectedBorder : theme.Border))
+            {
+                g.FillPath(card, rounded);
+                g.DrawPath(border, rounded);
+            }
+
+            Rectangle chip = new Rectangle(12, 9, 28, 28);
+            using (GraphicsPath rounded = NoNoPanelForm.RoundedRect(chip, 7))
+            using (SolidBrush tint = new SolidBrush(theme.NavSelected))
+            {
+                g.FillPath(tint, rounded);
+            }
+
+            TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+            TextRenderer.DrawText(g, glyph, Font, chip, theme.Accent, flags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, "›", Font, new Rectangle(Width - 28, 13, 16, 22), theme.Accent, flags | TextFormatFlags.HorizontalCenter);
+            using (Font bold = new Font(Font, FontStyle.Bold))
+            {
+                TextRenderer.DrawText(g, Text, bold, new Rectangle(12, 44, Width - 24, 18), Enabled ? theme.Text : theme.MutedText, flags);
+            }
+            TextRenderer.DrawText(g, subtitle, Font, new Rectangle(12, 64, Width - 24, 18), theme.MutedText, flags);
+            if (Focused && ShowFocusCues)
+            {
+                ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(bounds, -4, -4), theme.Text, theme.CardBack);
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            Invalidate();
+        }
+    }
+
+    internal sealed class OverviewPetStage : Panel
+    {
+        private readonly PanelTheme theme;
+        private PetAtlas atlas;
+        private Bitmap frame;
+        private string stateId;
+        private string appearanceId;
+
+        public OverviewPetStage(PanelTheme theme)
+        {
+            this.theme = theme;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            BackColor = theme.NavSelected;
+            AccessibleRole = AccessibleRole.Graphic;
+        }
+
+        public void SetFrame(string id, PetAppearance appearance)
+        {
+            string skin = appearance == null ? "classic" : appearance.Id;
+            if (id == stateId && skin == appearanceId)
+            {
+                return;
+            }
+
+            if (atlas == null)
+            {
+                atlas = new PetAtlas();
+            }
+
+            AnimationState state = Array.Find(PetAtlas.States, item => item.Id == id) ?? atlas.GetState("idle");
+            Bitmap next = PetAppearanceRenderer.Apply(atlas.GetFrameReference(state, 0), appearance);
+            if (frame != null)
+            {
+                frame.Dispose();
+            }
+
+            frame = next;
+            stateId = id;
+            appearanceId = skin;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (ClientSize.Width == 0 || ClientSize.Height == 0)
+            {
+                return;
+            }
+
+            Graphics graphics = e.Graphics;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            using (LinearGradientBrush gradient = new LinearGradientBrush(ClientRectangle, theme.NavSelected, theme.AccentSoft, LinearGradientMode.Horizontal))
+            {
+                graphics.FillRectangle(gradient, ClientRectangle);
+            }
+
+            int centerX = ClientSize.Width / 2;
+            int centerY = ClientSize.Height / 2;
+            using (Pen outer = new Pen(Color.FromArgb(75, theme.Accent)))
+            using (Pen inner = new Pen(Color.FromArgb(90, theme.Accent)))
+            {
+                inner.DashStyle = DashStyle.Dot;
+                graphics.DrawEllipse(outer, centerX - 94, centerY - 94, 188, 188);
+                graphics.DrawEllipse(inner, centerX - 77, centerY - 77, 154, 154);
+            }
+
+            if (frame != null)
+            {
+                graphics.DrawImage(frame, new Rectangle(centerX - 67, centerY - 78, 134, 145));
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (frame != null) frame.Dispose();
+                if (atlas != null) atlas.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     internal sealed class SidebarNavButton : Button
     {
         private readonly PanelFeature feature;
@@ -11387,7 +12078,7 @@ $result.Text";
         {
             this.feature = feature;
             theme = PanelThemeStore.DefaultTheme;
-            Text = feature.Title + " " + feature.Subtitle;
+            Text = feature.Title;
             AccessibleName = feature.Title;
             AccessibleDescription = feature.Subtitle;
             Cursor = Cursors.Hand;
@@ -11480,12 +12171,9 @@ $result.Text";
 
             Color fill = selected ? theme.NavSelected : hot ? theme.NavHot : theme.NavNormal;
             Color border = selected ? theme.NavSelectedBorder : hot ? theme.Border : Color.FromArgb(0, 0, 0, 0);
-            Color title = selected ? theme.HeaderText : theme.Text;
-            Color subtitle = selected ? theme.Text : theme.MutedText;
-            Color glyph = selected ? theme.Accent : theme.Text;
-            Color glyphFill = selected ? theme.AccentSoft : theme.CardBack;
+            Color title = selected ? theme.Accent : theme.MutedText;
 
-            using (GraphicsPath path = NoNoPanelForm.RoundedRect(bounds, 13))
+            using (GraphicsPath path = NoNoPanelForm.RoundedRect(bounds, 8))
             using (SolidBrush brush = new SolidBrush(fill))
             {
                 g.FillPath(brush, path);
@@ -11493,29 +12181,51 @@ $result.Text";
 
             if (selected || hot)
             {
-                using (GraphicsPath path = NoNoPanelForm.RoundedRect(bounds, 13))
+                using (GraphicsPath path = NoNoPanelForm.RoundedRect(bounds, 8))
                 using (Pen pen = new Pen(border, selected ? 1.6F : 1F))
                 {
                     g.DrawPath(pen, path);
                 }
             }
 
-            Rectangle glyphBox = new Rectangle(bounds.Left + 11, bounds.Top + 11, 34, 34);
-            using (GraphicsPath path = NoNoPanelForm.RoundedRect(glyphBox, 10))
-            using (SolidBrush brush = new SolidBrush(glyphFill))
+            if (selected)
             {
-                g.FillPath(brush, path);
+                using (SolidBrush selection = new SolidBrush(theme.Accent))
+                {
+                    g.FillRectangle(selection, 1, bounds.Top + (bounds.Height - 15) / 2, 2, 15);
+                }
             }
 
-            NoNoPanelForm.DrawGlyph(g, feature.Glyph, new Rectangle(glyphBox.Left + 4, glyphBox.Top + 4, 26, 26), glyph);
-
-            using (Font titleFont = new Font(Font.FontFamily, 9.6F, FontStyle.Bold))
-            using (Font subtitleFont = new Font(Font.FontFamily, 8.4F, FontStyle.Regular))
+            Rectangle glyph = new Rectangle(bounds.Left + 12, bounds.Top + (bounds.Height - 18) / 2, 18, 18);
+            if (feature.Glyph == PanelGlyph.Home)
             {
-                Rectangle titleRect = new Rectangle(bounds.Left + 54, bounds.Top + 10, bounds.Width - 64, 21);
-                Rectangle subtitleRect = new Rectangle(bounds.Left + 54, bounds.Top + 31, bounds.Width - 64, 18);
-                TextRenderer.DrawText(g, feature.Title, titleFont, titleRect, title, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, feature.Subtitle, subtitleFont, subtitleRect, subtitle, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                using (Pen outline = new Pen(title, 1.4F))
+                {
+                    g.DrawLines(outline, new Point[]
+                    {
+                        new Point(glyph.Left + 2, glyph.Top + 9), new Point(glyph.Left + 9, glyph.Top + 3),
+                        new Point(glyph.Right - 2, glyph.Top + 9), new Point(glyph.Right - 3, glyph.Top + 9),
+                        new Point(glyph.Right - 3, glyph.Bottom - 2), new Point(glyph.Left + 3, glyph.Bottom - 2),
+                        new Point(glyph.Left + 3, glyph.Top + 9)
+                    });
+                }
+            }
+            else
+            {
+                GraphicsState state = g.Save();
+                g.TranslateTransform(glyph.Left, glyph.Top);
+                g.ScaleTransform(0.46F, 0.46F);
+                NoNoPanelForm.DrawGlyph(g, feature.Glyph, new Rectangle(0, 0, 40, 40), title);
+                g.Restore(state);
+            }
+
+            Rectangle label = new Rectangle(bounds.Left + 40, bounds.Top, bounds.Width - 48, bounds.Height);
+            TextRenderer.DrawText(g, feature.Title, Font, label, title,
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+
+            if (Focused && ShowFocusCues)
+            {
+                ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(bounds, -4, -4), theme.Text, fill);
             }
 
         }

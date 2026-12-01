@@ -5,7 +5,7 @@
       Manufacturer="NoNo Project"
       Version="$(var.ProductVersion)"
       Language="2052"
-      ProductCode="{7AB32CCA-8BA5-40F4-85D1-DEB892302227}"
+      ProductCode="{A00FCE3B-49D9-4D2A-8366-6FE16F3174A4}"
       UpgradeCode="{8E65D65C-677E-454B-9F1E-73E9B935E982}"
       Scope="perUser"
       InstallerVersion="500"
@@ -65,7 +65,7 @@
             Icon="NoNoIcon" />
       </File>
       <File Id="NoNoConfig" Source="$(var.AppDir)\NoNo-Standalone.exe.config" />
-      <File Id="NoNoReadme" Source="$(var.DistDir)\NoNo-Standalone-README.txt" />
+      <File Id="NoNoReadme" Source="$(var.SourceDir)\installer\NoNo-Standalone-README.txt" />
       <File Id="ThirdPartyNotices" Source="$(var.AppDir)\THIRD-PARTY-NOTICES.txt" />
       <RemoveFolder Id="RemoveProgramMenuFolder" Directory="ProgramMenuFolderNoNo" On="uninstall" />
       <RemoveFolder Id="RemoveInstallFolder" Directory="InstallFolder" On="uninstall" />
@@ -76,6 +76,13 @@
           Type="integer"
           Value="1"
           KeyPath="yes" />
+    </Component>
+
+    <Component Id="PanelWebViewRuntime" Directory="InstallFolder" Guid="{56991E0B-D87E-4DE5-B3A5-FC0374C3B1A0}">
+      <File Id="PanelWebViewLoader" Source="$(var.AppDir)\WebView2Loader.dll" />
+      <File Id="PanelWebViewCore" Source="$(var.AppDir)\Microsoft.Web.WebView2.Core.dll" />
+      <File Id="PanelWebViewWinForms" Source="$(var.AppDir)\Microsoft.Web.WebView2.WinForms.dll" />
+      <RegistryValue Root="HKCU" Key="Software\NoNo Project\NoNo Desktop Pet" Name="PanelWebViewRuntimeFiles" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
     <Component Id="ScreenTranslationManagedRuntime" Directory="InstallFolder" Guid="{D1BFF9A3-5E9D-4A41-BFCE-EBA0FCF325EF}">
@@ -197,6 +204,7 @@
 
     <Feature Id="MainFeature" Title="NoNo Desktop Pet" Level="1">
       <ComponentRef Id="MainApplication" />
+      <ComponentRef Id="PanelWebViewRuntime" />
       <ComponentRef Id="ScreenTranslationManagedRuntime" />
       <ComponentRef Id="ScreenTranslationNativeRuntime" />
       <ComponentRef Id="ClipboardOcrModelMetadata" />

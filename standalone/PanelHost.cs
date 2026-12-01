@@ -1,0 +1,650 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace NoNoStandalone
+{
+    internal sealed class PanelHost : Form
+    {
+        private const string Origin = "https://nono-panel.invalid";
+        private static readonly string[] StateIds = PetAtlas.States.Select(state => state.Id).ToArray();
+        private readonly WebView2 browser;
+        private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+        private readonly Action<string, bool> play;
+        private readonly Func<CodexActivitySnapshot> status;
+        private readonly Func<CodexActivitySnapshot> forceStatus;
+        private readonly Func<bool> follow;
+        private readonly Action<bool> setFollow;
+        private readonly Func<PetAppearance> petAppearance;
+        private readonly Action<string> setPetAppearance;
+        private readonly Func<Task> translate;
+        private readonly bool preview;
+        private readonly string browserData;
+        private readonly Icon panelIcon;
+        private readonly Timer stateTimer = new Timer { Interval = 750 };
+        private readonly Dictionary<string, ClipboardHistoryItem> images = new Dictionary<string, ClipboardHistoryItem>();
+        private readonly Dictionary<string, string> notes = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> folders = new Dictionary<string, string>();
+        private List<SystemTarget> queryResults = new List<SystemTarget>();
+        private PerformanceCounter cpu;
+        private string lastStatus;
+        private bool windowReady;
+
+        public PanelHost(Action<string, bool> play, Func<CodexActivitySnapshot> status,
+            Func<CodexActivitySnapshot> forceStatus, Func<bool> follow, Action<bool> setFollow,
+            Func<PetAppearance> petAppearance, Action<string> setPetAppearance, Func<Task> translate,
+            bool preview = false, string browserData = null)
+        {
+            this.play = play;
+            this.status = status;
+            this.forceStatus = forceStatus;
+            this.follow = follow;
+            this.setFollow = setFollow;
+            this.petAppearance = petAppearance;
+            this.setPetAppearance = setPetAppearance;
+            this.translate = translate;
+            this.preview = preview;
+            this.browserData = browserData ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NoNo", "PanelWebView");
+            Text = "诺诺面板";
+            panelIcon = PetWindowIcon.Create();
+            Icon = panelIcon;
+            BackColor = Color.FromArgb(9, 14, 20);
+            FormBorderStyle = FormBorderStyle.None;
+            MinimumSize = new Size(760, 560);
+            ClientSize = new Size(1280, 860);
+            browser = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor, AllowExternalDrop = false };
+            Controls.Add(browser);
+            stateTimer.Tick += delegate { PushCodex(); };
+            if (!preview)
+            {
+                ClipboardSessionHistory.Changed += ClipboardChanged;
+            }
+        }
+
+        protected override async void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            try
+            {
+                await InitializeAsync();
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                ProgramLog.Write("Panel WebView2 startup", ex);
+                MessageBox.Show(this, "无法加载诺诺面板。请检查 Microsoft Edge WebView2 Runtime 是否可用。",
+                    "诺诺面板", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Close();
+            }
+        }
+
+        private async Task InitializeAsync()
+        {
+            var options = new CoreWebView2EnvironmentOptions { ScrollBarStyle = CoreWebView2ScrollbarStyle.FluentOverlay };
+            CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, browserData, options);
+            if (IsDisposed) return;
+            await browser.EnsureCoreWebView2Async(environment);
+            if (IsDisposed) return;
+            CoreWebView2 core = browser.CoreWebView2;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsWebMessageEnabled = !preview;
+            core.NewWindowRequested += (sender, args) => args.Handled = true;
+            core.DownloadStarting += (sender, args) => args.Cancel = true;
+            core.PermissionRequested += (sender, args) => args.State = CoreWebView2PermissionState.Deny;
+            core.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs args)
+            {
+                args.Cancel = !IsPanelDocument(args.Uri);
+            };
+            core.FrameNavigationStarting += (sender, args) => args.Cancel = true;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += ServePanelResource;
+            if (!preview)
+            {
+                core.WebMessageReceived += ReceiveMessage;
+                stateTimer.Start();
+            }
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+            core.Navigate(Origin + "/index.html");
+        }
+
+        private static bool IsPanelDocument(string value)
+        {
+            Uri uri;
+            return Uri.TryCreate(value, UriKind.Absolute, out uri) && uri.GetLeftPart(UriPartial.Authority) == Origin
+                && uri.AbsolutePath == "/index.html" && String.IsNullOrEmpty(uri.Query);
+        }
+
+        private void ServePanelResource(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            Uri uri;
+            Stream stream = null;
+            string mime = "text/plain";
+            if (Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out uri) && uri.GetLeftPart(UriPartial.Authority) == Origin
+                && e.Request.Method == "GET")
+            {
+                string route = uri.AbsolutePath;
+                if (route == "/index.html")
+                {
+                    mime = "text/html; charset=utf-8";
+                    stream = ReadIndex();
+                }
+                else if (route.StartsWith("/assets/", StringComparison.Ordinal) && route.IndexOf('/', 8) == -1)
+                {
+                    string name = route.Substring(8);
+                    stream = GetType().Assembly.GetManifestResourceStream("panel.assets." + name);
+                    mime = name.EndsWith(".png", StringComparison.Ordinal) ? "image/png" :
+                        name.EndsWith(".css", StringComparison.Ordinal) ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";
+                }
+                else if (route.StartsWith("/image/", StringComparison.Ordinal))
+                {
+                    ClipboardHistoryItem item;
+                    if (images.TryGetValue(route.Substring(7), out item) && !String.IsNullOrEmpty(item.ImagePath))
+                    {
+                        try { stream = File.OpenRead(item.ImagePath); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                        mime = "image/png";
+                    }
+                }
+            }
+
+            e.Response = browser.CoreWebView2.Environment.CreateWebResourceResponse(stream,
+                stream == null ? 404 : 200, stream == null ? "Not Found" : "OK",
+                "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n" +
+                "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+        }
+
+        private Stream ReadIndex()
+        {
+            Stream input = GetType().Assembly.GetManifestResourceStream("panel.index.html");
+            if (preview) return input;
+            using (StreamReader reader = new StreamReader(input, Encoding.UTF8))
+            {
+                string html = reader.ReadToEnd().Replace("</head>", "  <script src=\"assets/panel-native.js\" defer></script>\n</head>");
+                return new MemoryStream(Encoding.UTF8.GetBytes(html));
+            }
+        }
+
+        private async void ReceiveMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (IsDisposed || !IsPanelDocument(e.Source)) return;
+            int requestId = 0;
+            try
+            {
+                string incoming = e.WebMessageAsJson;
+                if (incoming.Length > 2 * 1024 * 1024) return;
+                Dictionary<string, object> args = json.Deserialize<Dictionary<string, object>>(incoming);
+                requestId = Convert.ToInt32(args["id"]);
+                string operation = Value(args, "op");
+                object result = await DispatchAsync(operation, args);
+                Post(new { id = requestId, result });
+            }
+            catch (Exception ex)
+            {
+                if (requestId > 0) Post(new { id = requestId, error = ex.Message });
+            }
+        }
+
+        private async Task<object> DispatchAsync(string operation, Dictionary<string, object> request)
+        {
+            switch (operation)
+            {
+                case "init":
+                    windowReady = true;
+                    return new
+                    {
+                        state = CodexState(status == null ? null : status()),
+                        follow = follow != null && follow(),
+                        startup = StartupManager.IsEnabled(),
+                        skin = petAppearance == null ? "classic" : petAppearance().Id,
+                        theme = PanelStorage.LoadPreference("web-panel-mode"),
+                        palette = PanelStorage.LoadPreference("web-panel-palette"),
+                        systemDark = IsSystemDark(),
+                        links = ReadEntries(false),
+                        apps = ReadEntries(true),
+                        notes = ReadNotes(),
+                        clips = ReadClipboard(),
+                        keys = ReadHotkeys(),
+                        translation = ReadTranslation()
+                    };
+                case "window":
+                    switch (Value(request, "action"))
+                    {
+                        case "min": WindowState = FormWindowState.Minimized; break;
+                        case "max":
+                        case "double":
+                            MaximizedBounds = Screen.FromControl(this).WorkingArea;
+                            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+                            break;
+                        case "drag":
+                        case "resize":
+                            int hit = Value(request, "action") == "drag" ? 2 : Convert.ToInt32(request["hit"]);
+                            if (hit == 2 || (hit >= 10 && hit <= 17))
+                            {
+                                ReleaseCapture();
+                                SendMessage(Handle, 0x00A1, new IntPtr(hit), IntPtr.Zero);
+                            }
+                            break;
+                        case "close":
+                            BeginInvoke((Action)Close);
+                            break;
+                    }
+                    return null;
+                case "theme":
+                    string mode = Value(request, "mode");
+                    string palette = Value(request, "palette");
+                    if (!new[] { "dark", "light", "system" }.Contains(mode))
+                        throw new InvalidOperationException("无效的主题。");
+                    PanelStorage.SavePreference("web-panel-mode", mode);
+                    PanelStorage.SavePreference("web-panel-palette", palette);
+                    PanelThemeStore.Save(PanelThemeStore.Find(mode == "dark" ? "nono-dark" : palette == "light" ? "sea-mist" : palette));
+                    return null;
+                case "skin":
+                    if (setPetAppearance != null) setPetAppearance(Value(request, "skin"));
+                    return null;
+                case "pet":
+                    string animation = Value(request, "state");
+                    if (play != null && StateIds.Contains(animation)) play(animation, animation != "idle");
+                    return null;
+                case "follow":
+                    if (setFollow != null) setFollow(Convert.ToBoolean(request["enabled"]));
+                    return null;
+                case "startup":
+                    StartupManager.SetEnabled(Convert.ToBoolean(request["enabled"]));
+                    return null;
+                case "refresh":
+                    return CodexState(forceStatus == null ? null : await Task.Run(forceStatus));
+                case "copy":
+                    Clipboard.SetText(Value(request, "text"));
+                    return null;
+                case "clips": return ReadClipboard();
+                case "ocr":
+                    ClipboardHistoryItem clip = FindImage(Value(request, "key"));
+                    await ClipboardSessionHistory.ReRecognizeAsync(clip);
+                    return ReadClipboard();
+                case "save-image":
+                    SaveImage(FindImage(Value(request, "key")));
+                    return null;
+                case "entries":
+                    return ChangeEntries(request);
+                case "notes":
+                    return ChangeNotes(request);
+                case "keys":
+                    return ChangeHotkeys(request);
+                case "translation-config":
+                    return ChangeTranslation(request);
+                case "translate":
+                    if (translate != null) await translate();
+                    return null;
+                case "metrics":
+                    return ReadMetrics();
+                case "ports":
+                    queryResults = await Task.Run(() => SystemTargetProvider.Query(Value(request, "query")));
+                    return queryResults.Take(50)
+                        .Select(item => new { name = item.Name, pid = item.ProcessId, detail = item.Detail }).ToArray();
+                case "end-process":
+                    EndProcess(Convert.ToInt32(request["pid"]));
+                    return null;
+                case "color":
+                    return await PickColorAsync();
+                default:
+                    throw new InvalidOperationException("未知面板操作。");
+            }
+        }
+
+        private static string Value(Dictionary<string, object> data, string key)
+        {
+            object value;
+            return data.TryGetValue(key, out value) ? Convert.ToString(value) ?? "" : "";
+        }
+
+        private void Post(object value)
+        {
+            if (!IsDisposed && browser.CoreWebView2 != null)
+                browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(value));
+        }
+
+        private static string CodexState(CodexActivitySnapshot snapshot)
+        {
+            return snapshot != null && StateIds.Contains(snapshot.StateId) ? snapshot.StateId : "idle";
+        }
+
+        private void PushCodex()
+        {
+            if (!windowReady || WindowState == FormWindowState.Minimized || status == null) return;
+            string state = CodexState(status());
+            if (state == lastStatus) return;
+            lastStatus = state;
+            Post(new { evt = "codex", state });
+        }
+
+        private void ClipboardChanged(object sender, EventArgs e)
+        {
+            if (!windowReady || IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke((Action)(() => ClipboardChanged(sender, e))); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            Post(new { evt = "clipboard" });
+        }
+
+        private static string[][] ReadEntries(bool apps)
+        {
+            return QuickEntryStore.Load(apps ? PanelStorage.AppsFile : PanelStorage.LinksFile)
+                .Select(entry => new[] { entry.Keyword, entry.Target, entry.UpdatedAt.ToString("MM-dd HH:mm"), apps ? "app" : "link" }).ToArray();
+        }
+
+        private object ChangeEntries(Dictionary<string, object> request)
+        {
+            bool apps = Value(request, "page") == "apps";
+            string file = apps ? PanelStorage.AppsFile : PanelStorage.LinksFile;
+            List<QuickEntry> entries = QuickEntryStore.Load(file);
+            string action = Value(request, "action");
+            int index = entries.FindIndex(entry => entry.Keyword == Value(request, "previousName") && entry.Target == Value(request, "previousTarget"));
+            if (action == "open")
+            {
+                if (index < 0) throw new InvalidOperationException("入口已更新，请刷新后重试。");
+                QuickTargetLauncher.Open(entries[index].Target);
+                return null;
+            }
+            if (action == "delete")
+            {
+                if (index < 0) throw new InvalidOperationException("入口已不存在。");
+                entries.RemoveAt(index);
+            }
+            else if (action == "save")
+            {
+                string keyword = Value(request, "name").Trim();
+                string target = Value(request, "target").Trim();
+                if (keyword.Length == 0 || target.Length == 0) throw new InvalidOperationException("请填写关键词和目标。");
+                Uri url;
+                if (!apps && (!Uri.TryCreate(target, UriKind.Absolute, out url) || (url.Scheme != "http" && url.Scheme != "https")))
+                    throw new InvalidOperationException("请输入 HTTP 或 HTTPS 网址。");
+                QuickEntry entry = index >= 0 ? entries[index] : new QuickEntry { CreatedAt = DateTime.Now };
+                entry.Keyword = keyword;
+                entry.Target = target;
+                entry.UpdatedAt = DateTime.Now;
+                if (index < 0) entries.Insert(0, entry);
+            }
+            else throw new InvalidOperationException("未知入口操作。");
+            QuickEntryStore.Save(file, entries);
+            return ReadEntries(apps);
+        }
+
+        private object ReadClipboard()
+        {
+            var text = ClipboardSessionHistory.GetTextItems().Select(item =>
+            {
+                string value = item.Text ?? "";
+                string title = value.Replace("\r", " ").Replace("\n", " ").Trim();
+                return new[] { title.Length > 80 ? title.Substring(0, 80) : title, "文本 · " + item.CreatedAt.ToString("HH:mm"),
+                    value, "text", "", "", "", item.CreatedAt.Ticks.ToString() };
+            }).ToArray();
+            images.Clear();
+            var picture = ClipboardSessionHistory.GetImageItems().Select((item, index) =>
+            {
+                string key = item.CreatedAt.Ticks.ToString() + "-" + index.ToString();
+                images[key] = item;
+                string state = String.IsNullOrWhiteSpace(item.OcrText) ? "error" : "success";
+                return new[] { "剪贴板图片", "图片 · " + item.CreatedAt.ToString("HH:mm"), item.OcrText ?? "", "image",
+                    key, "/image/" + key, state, item.CreatedAt.Ticks.ToString() };
+            }).ToArray();
+            return new { text, image = picture };
+        }
+
+        private ClipboardHistoryItem FindImage(string key)
+        {
+            ClipboardHistoryItem item;
+            if (!images.TryGetValue(key, out item)) throw new InvalidOperationException("图片已不存在。");
+            return item;
+        }
+
+        private void SaveImage(ClipboardHistoryItem item)
+        {
+            using (SaveFileDialog save = new SaveFileDialog { Filter = "PNG 图片|*.png", FileName = "剪贴板图片.png" })
+            {
+                if (save.ShowDialog(this) != DialogResult.OK) return;
+                Bitmap image = ClipboardSessionHistory.EnsureImageLoaded(item);
+                if (image == null) throw new InvalidOperationException("无法读取图片。");
+                image.Save(save.FileName, ImageFormat.Png);
+            }
+        }
+
+        private object ReadNotes()
+        {
+            NotesStore.EnsureSeed();
+            notes.Clear();
+            folders.Clear();
+            var rows = new List<Tuple<FileInfo, string>>();
+            ReadFolder(NotesStore.Root, "便签", rows);
+            string[][] records = rows.OrderByDescending(pair => pair.Item1.LastWriteTimeUtc).Select((pair, index) =>
+            {
+                string key = index.ToString();
+                FileInfo note = pair.Item1;
+                notes[key] = note.FullName;
+                string content;
+                try { content = File.ReadAllText(note.FullName, Encoding.UTF8); }
+                catch (IOException) { content = "暂时无法读取便签。"; }
+                catch (UnauthorizedAccessException) { content = "暂时无法读取便签。"; }
+                return new[] { Path.GetFileNameWithoutExtension(note.Name), pair.Item2, note.LastWriteTime.ToString("MM-dd HH:mm"), content, key };
+            }).ToArray();
+            return new { records, folders = folders.Keys.ToArray(), path = NotesStore.Root };
+        }
+
+        private void ReadFolder(string path, string label, List<Tuple<FileInfo, string>> rows)
+        {
+            folders[label] = path;
+            foreach (FileInfo file in NotesStore.GetManagedNotes(path)) rows.Add(Tuple.Create(file, label));
+            foreach (DirectoryInfo directory in NotesStore.GetManagedDirectories(path))
+            {
+                string child = label == "便签" ? directory.Name : label + " / " + directory.Name;
+                ReadFolder(directory.FullName, child, rows);
+            }
+        }
+
+        private object ChangeNotes(Dictionary<string, object> request)
+        {
+            string action = Value(request, "action");
+            string key = Value(request, "key");
+            string path;
+            notes.TryGetValue(key, out path);
+            if (action == "path")
+            {
+                NoteSettingsStore.SaveRoot(Value(request, "path"));
+                return ReadNotes();
+            }
+            if (action == "folder")
+            {
+                string name = PanelStorage.SafeFileName(Value(request, "name"));
+                if (String.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("请输入目录名称。");
+                string directory = NotesStore.UniqueDirectoryPath(NotesStore.Root, name);
+                Directory.CreateDirectory(directory);
+                NotesStore.RegisterDirectory(directory);
+            }
+            else if (action == "delete")
+            {
+                if (path == null) throw new InvalidOperationException("便签已不存在。");
+                File.Delete(path);
+                NotesStore.RemoveNote(path);
+            }
+            else if (action == "save")
+            {
+                string directory;
+                if (!folders.TryGetValue(Value(request, "folder"), out directory))
+                    throw new InvalidOperationException("便签目录已不存在。");
+                string name = PanelStorage.SafeFileName(Value(request, "name"));
+                if (String.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("请输入便签标题。");
+                bool changed = path == null || !String.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase)
+                    || !String.Equals(Path.GetFileNameWithoutExtension(path), name, StringComparison.OrdinalIgnoreCase);
+                string output = changed ? NotesStore.UniqueNotePath(directory, name) : path;
+                File.WriteAllText(output, Value(request, "body"), Encoding.UTF8);
+                if (changed && path != null)
+                {
+                    NotesStore.MoveNote(path, output);
+                    File.Delete(path);
+                }
+                else if (path == null) NotesStore.RegisterNote(output);
+            }
+            else throw new InvalidOperationException("未知便签操作。");
+            return ReadNotes();
+        }
+
+        private static object ReadHotkeys()
+        {
+            return HotkeySettingsStore.Load().Select(item => new { action = item.Action, enabled = item.Enabled, gesture = item.Gesture }).ToArray();
+        }
+
+        private static object ChangeHotkeys(Dictionary<string, object> request)
+        {
+            if (Value(request, "action") == "reset") HotkeySettingsStore.Reset();
+            else
+            {
+                List<HotkeyDefinition> definitions = HotkeySettingsStore.Load();
+                HotkeyDefinition item = definitions.FirstOrDefault(key => key.Action == Value(request, "action"));
+                if (item == null) throw new InvalidOperationException("找不到快捷键。");
+                if (request.ContainsKey("gesture")) item.Gesture = Value(request, "gesture");
+                if (request.ContainsKey("enabled")) item.Enabled = Convert.ToBoolean(request["enabled"]);
+                string error;
+                if (!HotkeySettingsStore.Validate(definitions, out error)) throw new InvalidOperationException(error);
+                HotkeySettingsStore.Save(definitions);
+            }
+            return ReadHotkeys();
+        }
+
+        private static object ReadTranslation()
+        {
+            ScreenTranslationSettings settings = ScreenTranslationSettingsStore.Load();
+            Uri url;
+            bool local = Uri.TryCreate(settings.ApiBaseUrl, UriKind.Absolute, out url) && url.IsLoopback;
+            return new { language = settings.TargetLanguage, provider = local ? "本机服务" : "远程服务", endpoint = settings.ApiBaseUrl, model = settings.Model };
+        }
+
+        private static object ChangeTranslation(Dictionary<string, object> request)
+        {
+            ScreenTranslationSettings settings = ScreenTranslationSettingsStore.Load();
+            ScreenTranslationSecrets secrets = ScreenTranslationSettingsStore.LoadSecrets();
+            settings.TargetLanguage = Value(request, "language");
+            settings.ApiBaseUrl = Value(request, "endpoint").Trim();
+            settings.Model = Value(request, "model").Trim();
+            string key = Value(request, "key").Trim();
+            if (key.Length > 0) secrets.ApiKey = key;
+            string error = ScreenTranslationSettingsStore.Validate(settings, secrets);
+            if (!String.IsNullOrWhiteSpace(error)) throw new InvalidOperationException(error);
+            ScreenTranslationSettingsStore.Save(settings, secrets);
+            return ReadTranslation();
+        }
+
+        private static void EndProcessCore(int pid)
+        {
+            using (Process process = Process.GetProcessById(pid)) process.Kill();
+        }
+
+        private void EndProcess(int pid)
+        {
+            if (pid <= 4 || pid == Process.GetCurrentProcess().Id || !queryResults.Any(item => item.ProcessId == pid))
+                throw new InvalidOperationException("请从查询结果选择可结束的进程。");
+            EndProcessCore(pid);
+            queryResults.RemoveAll(item => item.ProcessId == pid);
+        }
+
+        private Task<string> PickColorAsync()
+        {
+            TaskCompletionSource<string> completion = new TaskCompletionSource<string>();
+            ScreenColorPickerForm picker = new ScreenColorPickerForm();
+            picker.ColorPicked += delegate
+            {
+                Color color = picker.PickedColor;
+                completion.TrySetResult(String.Format("#{0:X2}{1:X2}{2:X2}", color.R, color.G, color.B));
+            };
+            picker.FormClosed += delegate { completion.TrySetResult(null); };
+            picker.Show(this);
+            return completion.Task;
+        }
+
+        private object ReadMetrics()
+        {
+            double? percent = null;
+            try
+            {
+                if (cpu == null)
+                {
+                    cpu = new PerformanceCounter("Processor", "% Processor Time", "_Total");
+                    cpu.NextValue();
+                }
+                else percent = Math.Min(100, Math.Max(0, cpu.NextValue()));
+            }
+            catch (InvalidOperationException) { }
+            catch (UnauthorizedAccessException) { }
+            MemorySnapshot memory = SystemInfoProvider.GetMemory();
+            var disk = new DriveInfo(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.System)));
+            double used = disk.TotalSize - disk.AvailableFreeSpace;
+            return new
+            {
+                cpu = percent,
+                mem = memory.Total == 0 ? (double?)null : 100.0 * memory.Used / memory.Total,
+                memory = FunctionalNoNoPanelForm.FormatBytes(memory.Used) + " / " + FunctionalNoNoPanelForm.FormatBytes(memory.Total),
+                disk = disk.TotalSize == 0 ? (double?)null : 100 * used / disk.TotalSize,
+                storage = FunctionalNoNoPanelForm.FormatBytes((long)used) + " / " + FunctionalNoNoPanelForm.FormatBytes(disk.TotalSize),
+                drive = disk.Name.TrimEnd('\\')
+            };
+        }
+
+        private static bool IsSystemDark()
+        {
+            object light = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+            return Convert.ToInt32(light ?? 1) == 0;
+        }
+
+        private void OnSystemPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (preview || IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke((Action)(() => Post(new { evt = "appearance", dark = IsSystemDark() }))); }
+            catch (InvalidOperationException) { }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (windowReady) Post(new { evt = "window", maximized = WindowState == FormWindowState.Maximized });
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                stateTimer.Dispose();
+                Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+                ClipboardSessionHistory.Changed -= ClipboardChanged;
+                if (cpu != null) cpu.Dispose();
+                if (panelIcon != null) panelIcon.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int message, IntPtr wParam, IntPtr lParam);
+    }
+}
