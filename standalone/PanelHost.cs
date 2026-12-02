@@ -476,17 +476,18 @@ namespace NoNoStandalone
             }
         }
 
-        private object ReadNotes()
+        private object ReadNotes(string selected = null, string changedFolder = null)
         {
             NotesStore.EnsureSeed();
+            string root = NotesStore.Root;
             notes.Clear();
             folders.Clear();
             var rows = new List<Tuple<FileInfo, string>>();
-            ReadFolder(NotesStore.Root, "便签", rows);
-            string[][] records = rows.OrderByDescending(pair => pair.Item1.LastWriteTimeUtc).Select((pair, index) =>
+            ReadFolder(root, "/", rows);
+            string[][] records = rows.OrderByDescending(pair => pair.Item1.LastWriteTimeUtc).Select(pair =>
             {
-                string key = index.ToString();
                 FileInfo note = pair.Item1;
+                string key = NotesStore.TreeKey(root, note.FullName);
                 notes[key] = note.FullName;
                 string content;
                 try { content = File.ReadAllText(note.FullName, Encoding.UTF8); }
@@ -494,65 +495,123 @@ namespace NoNoStandalone
                 catch (UnauthorizedAccessException) { content = "暂时无法读取便签。"; }
                 return new[] { Path.GetFileNameWithoutExtension(note.Name), pair.Item2, note.LastWriteTime.ToString("MM-dd HH:mm"), content, key };
             }).ToArray();
-            return new { records, folders = folders.Keys.ToArray(), path = NotesStore.Root };
+            return new
+            {
+                records, folders = folders.Keys.ToArray(), path = root, order = NotesStore.TreeOrder(root),
+                selected = selected == null ? null : NotesStore.TreeKey(root, selected),
+                folder = changedFolder == null ? null : NotesStore.TreeKey(root, changedFolder)
+            };
         }
 
-        private void ReadFolder(string path, string label, List<Tuple<FileInfo, string>> rows)
+        private void ReadFolder(string path, string key, List<Tuple<FileInfo, string>> rows)
         {
-            folders[label] = path;
-            foreach (FileInfo file in NotesStore.GetManagedNotes(path)) rows.Add(Tuple.Create(file, label));
+            folders[key] = path;
+            foreach (FileInfo file in NotesStore.GetManagedNotes(path)) rows.Add(Tuple.Create(file, key));
             foreach (DirectoryInfo directory in NotesStore.GetManagedDirectories(path))
             {
-                string child = label == "便签" ? directory.Name : label + " / " + directory.Name;
+                string child = (key == "/" ? "" : key) + "/" + directory.Name;
                 ReadFolder(directory.FullName, child, rows);
             }
+        }
+
+        private static string RequireNoteNode(Dictionary<string, string> nodes, string key)
+        {
+            string path;
+            if (!nodes.TryGetValue(key, out path)) throw new InvalidOperationException("便签或目录已不存在。");
+            return path;
+        }
+
+        private string NoteNodePath(string id)
+        {
+            if (id.StartsWith("d", StringComparison.Ordinal)) return RequireNoteNode(folders, id.Substring(1));
+            if (id.StartsWith("n", StringComparison.Ordinal)) return RequireNoteNode(notes, id.Substring(1));
+            throw new InvalidOperationException("无效的便签节点。");
+        }
+
+        private static string NoteName(Dictionary<string, object> request)
+        {
+            string name = Value(request, "name").Trim();
+            if (name.Length == 0) throw new InvalidOperationException("请输入名称。");
+            name = PanelStorage.SafeFileName(name).TrimEnd('.', ' ');
+            if (name.Length == 0) throw new InvalidOperationException("请输入有效的名称。");
+            return name;
         }
 
         private object ChangeNotes(Dictionary<string, object> request)
         {
             string action = Value(request, "action");
             string key = Value(request, "key");
-            string path;
-            notes.TryGetValue(key, out path);
-            if (action == "path")
+            string path, directory;
+            switch (action)
             {
-                NoteSettingsStore.SaveRoot(Value(request, "path"));
-                return ReadNotes();
-            }
-            if (action == "folder")
-            {
-                string name = PanelStorage.SafeFileName(Value(request, "name"));
-                if (String.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("请输入目录名称。");
-                string directory = NotesStore.UniqueDirectoryPath(NotesStore.Root, name);
-                Directory.CreateDirectory(directory);
-                NotesStore.RegisterDirectory(directory);
-            }
-            else if (action == "delete")
-            {
-                if (path == null) throw new InvalidOperationException("便签已不存在。");
-                File.Delete(path);
-                NotesStore.RemoveNote(path);
-            }
-            else if (action == "save")
-            {
-                string directory;
-                if (!folders.TryGetValue(Value(request, "folder"), out directory))
-                    throw new InvalidOperationException("便签目录已不存在。");
-                string name = PanelStorage.SafeFileName(Value(request, "name"));
-                if (String.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("请输入便签标题。");
-                bool changed = path == null || !String.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase)
-                    || !String.Equals(Path.GetFileNameWithoutExtension(path), name, StringComparison.OrdinalIgnoreCase);
-                string output = changed ? NotesStore.UniqueNotePath(directory, name) : path;
-                File.WriteAllText(output, Value(request, "body"), Encoding.UTF8);
-                if (changed && path != null)
-                {
-                    NotesStore.MoveNote(path, output);
+                case "path":
+                    NoteSettingsStore.SaveRoot(Value(request, "path"));
+                    return ReadNotes();
+
+                case "folder":
+                    directory = RequireNoteNode(folders, Value(request, "folder"));
+                    NotesStore.EnsureTreePath(directory);
+                    string newFolder = NotesStore.UniqueDirectoryPath(directory, NoteName(request));
+                    Directory.CreateDirectory(newFolder);
+                    NotesStore.RegisterDirectory(newFolder);
+                    return ReadNotes(changedFolder: newFolder);
+
+                case "delete":
+                    path = RequireNoteNode(notes, key);
+                    if (File.Exists(path)) NotesStore.EnsureTreePath(path);
                     File.Delete(path);
-                }
-                else if (path == null) NotesStore.RegisterNote(output);
+                    NotesStore.RemoveNote(path);
+                    return ReadNotes();
+
+                case "delete-folder":
+                    NotesStore.DeleteDirectory(RequireNoteNode(folders, key));
+                    return ReadNotes();
+
+                case "rename":
+                    path = RequireNoteNode(notes, key);
+                    directory = Path.GetDirectoryName(path);
+                    return ReadNotes(NotesStore.Relocate(path, false, directory, NoteName(request)));
+
+                case "rename-folder":
+                    path = RequireNoteNode(folders, key);
+                    if (key == "/") throw new InvalidOperationException("不能重命名便签根目录。");
+                    return ReadNotes(changedFolder: NotesStore.Relocate(path, true, Path.GetDirectoryName(path), NoteName(request)));
+
+                case "move":
+                    string source = Value(request, "source");
+                    string target = Value(request, "target");
+                    string position = Value(request, "position");
+                    path = NoteNodePath(source);
+                    string targetPath = NoteNodePath(target);
+                    bool isFolder = source.StartsWith("d", StringComparison.Ordinal);
+                    bool inside = position == "inside";
+                    if (inside && !target.StartsWith("d", StringComparison.Ordinal) ||
+                        !inside && (target == "d/" || (position != "before" && position != "after")))
+                        throw new InvalidOperationException("无效的移动位置。");
+                    directory = inside ? targetPath : Path.GetDirectoryName(targetPath);
+                    string moved = NotesStore.Relocate(path, isFolder, directory, null, inside ? null : targetPath, position == "after", inside);
+                    return ReadNotes(isFolder ? null : moved, directory);
+
+                case "save":
+                    directory = RequireNoteNode(folders, Value(request, "folder"));
+                    NotesStore.EnsureTreePath(directory);
+                    string name = NoteName(request);
+                    if (key == "")
+                    {
+                        path = NotesStore.UniqueNotePath(directory, name);
+                        File.WriteAllText(path, Value(request, "body"), Encoding.UTF8);
+                        NotesStore.RegisterNote(path);
+                    }
+                    else
+                    {
+                        path = NotesStore.Relocate(RequireNoteNode(notes, key), false, directory, name);
+                        File.WriteAllText(path, Value(request, "body"), Encoding.UTF8);
+                    }
+                    return ReadNotes(path, directory);
+
+                default:
+                    throw new InvalidOperationException("未知便签操作。");
             }
-            else throw new InvalidOperationException("未知便签操作。");
-            return ReadNotes();
         }
 
         private static object ReadHotkeys()

@@ -228,8 +228,29 @@ td .actions { justify-content:flex-end; flex-wrap:nowrap }
 .empty p { color:var(--muted); font-size:12px; line-height:1.5 }
 .tree-label { display:flex; align-items:center; gap:7px; padding:12px 13px 5px; font-size:12px; color:var(--muted) }
 .tree-label .icon { width:15px; height:15px }
-.notes-split .select-row { padding-left:27px; min-height:46px }
-.notes-split .select-row .icon { color:var(--soft); width:15px; height:15px }
+.notes-tree,.notes-tree ul { list-style:none; margin:0; padding:0 }
+.notes-tree { padding:4px 10px 12px }
+.notes-tree li[data-note-gap] { padding-top:6px }
+.notes-tree ul { margin-left:16px; border-left:1px solid var(--line); padding-left:3px }
+.note-node { position:relative; display:flex; align-items:center; gap:8px; width:100%; min-height:34px; padding:5px 7px; border:1px solid transparent; border-radius:6px; color:inherit; background:transparent; text-align:left; cursor:pointer }
+.note-node:not(.note-folder) { padding-left:24px }
+.note-node[data-note-movable] { cursor:grab; touch-action:none; user-select:none }
+[data-note-dragging], [data-note-dragging] .note-node { cursor:grabbing }
+.note-node[data-note-source] { opacity:.6 }
+.note-node > span:last-child { min-width:0; overflow-wrap:anywhere }
+.note-node:hover,.note-node[aria-pressed="true"] { background:var(--hover); border-color:var(--line) }
+.note-node .icon { width:15px; height:15px; color:var(--soft); flex:none }
+.folder-caret { display:flex; width:11px }
+.folder-caret .icon { width:11px; height:11px }
+.note-folder[aria-expanded="true"] .folder-caret { transform:rotate(90deg) }
+.note-node[data-note-drop="inside"] { border-color:var(--accent); background:var(--tint) }
+.note-node[data-note-drop="before"]::before,.note-node[data-note-drop="after"]::after { content:""; position:absolute; z-index:1; left:2px; right:2px; height:2px; border-radius:2px; background:var(--accent); pointer-events:none }
+.note-node[data-note-drop="before"]::before { top:-1px }
+.note-node[data-note-drop="after"]::after { bottom:-1px }
+.note-menu { position:fixed; z-index:30; min-width:134px; padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--surface); box-shadow:0 8px 28px #0004 }
+.note-menu button { display:block; width:100%; padding:6px 9px; border:0; border-radius:4px; background:none; color:inherit; text-align:left }
+.note-menu button:enabled:hover,.note-menu button:focus-visible { background:var(--hover); color:var(--accent) }
+.note-menu button:disabled { opacity:.45 }
 .note-body { line-height:1.8; padding-top:4px; min-height:200px; white-space:pre-wrap; overflow-wrap:anywhere }
 .theme-choice { display:block; background:var(--surface); border:1px solid var(--line); padding:10px; border-radius:var(--r); text-align:left; width:100% }
 .theme-choice:hover { border-color:var(--line-strong) }

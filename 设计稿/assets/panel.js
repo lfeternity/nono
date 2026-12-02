@@ -262,11 +262,46 @@ function clipboard(sub) {
     `<div class="clip-split">${list}${detail}</div>`}</div>`;
 }
 
+const rootFolder = "/";
+const folderParent = key => key.slice(0,key.lastIndexOf("/")) || rootFolder;
+const folderName = key => key === rootFolder ? "便签" : key.slice(key.lastIndexOf("/")+1);
+const folderLabel = key => key === rootFolder ? "便签" : key.slice(1).split("/").join(" / ");
+const inFolder = (key, folder) => key === folder || key.startsWith(folder === rootFolder ? "/" : folder+"/");
+const folderId = key => "d"+key;
+const noteId = key => "n"+key;
+const expandedFolders = new Set([rootFolder]);
+let selectedFolder = rootFolder;
+let noteDrag = null;
+let noteDrop = null;
+let suppressNoteClick = false;
+let pendingNoteChange = false;
+
+function revealFolder(key) {
+  while (key !== rootFolder) {
+    expandedFolders.add(key);
+    key = folderParent(key);
+  }
+  expandedFolders.add(rootFolder);
+}
+
 function notesPage() {
   const current = notes[activeNote];
-  const folders = [...folderNames];
-  const tree = `<section class="card">${section("便签目录","folder",square("folder:new","新建目录","plus"))}${folders.map(folder => `<div><div class="tree-label">${icon("folder")}${esc(folder)}</div>${notes.map(([title,group],i) => group !== folder ? "" : `<button class="select-row" data-action="note:select:${i}" aria-pressed="${i === activeNote}">${icon("note")}<span class="row-main"><b>${esc(title)}</b></span></button>`).join("")}</div>`).join("")}</section>`;
-  const detail = current ? `<section class="card">${section("便签详情","note",`<div class="actions">${square("note:edit","编辑便签","edit")}${square("note:delete","删除便签","trash")}</div>`)}<div class="detail"><div><h3>${esc(current[0])}</h3><p>${esc(current[1])} · 更新于 ${esc(current[2])}</p></div><div class="note-body">${esc(current[3])}</div><div class="actions">${action("note:edit","编辑内容","edit")}</div></div></section>` :
+  const children = new Map([...folderNames].map(folder => [folder, []]));
+  for (const key of folderNames) {
+    if (key !== rootFolder) children.get(folderParent(key))?.push({key,id:folderId(key),directory:true});
+  }
+  notes.forEach(([title,folder,,,key],index) => children.get(folder)?.push({id:noteId(key),title,index}));
+  const order = new Map(noteOrder.map((id,index) => [id,index]));
+  const renderFolder = key => {
+    const open = expandedFolders.has(key);
+    const rows = (children.get(key) || []).sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+    return `<li ${key === rootFolder ? "" : "data-note-gap"}><button type="button" class="note-node note-folder" data-folder-key="${esc(key)}" data-note-node="${esc(folderId(key))}" ${key === rootFolder ? "" : "data-note-movable"} aria-expanded="${open}" data-action="folder:toggle">
+      <span class="folder-caret" aria-hidden="true">${icon("right")}</span>${icon("folder")}<span>${esc(folderName(key))}</span></button>
+      ${open && rows.length ? `<ul>${rows.map(item => item.directory ? renderFolder(item.key) :
+        `<li data-note-gap><button type="button" class="note-node" data-note-node="${esc(item.id)}" data-action="note:select:${item.index}" data-note-movable aria-pressed="${item.index === activeNote}">${icon("note")}<span>${esc(item.title)}</span></button></li>`).join("")}</ul>` : ""}</li>`;
+  };
+  const tree = `<section class="card">${section("便签目录","folder",square("folder:new","新建目录","plus"))}<ul class="notes-tree" aria-label="便签目录">${renderFolder(rootFolder)}</ul></section>`;
+  const detail = current ? `<section class="card">${section("便签详情","note",`<div class="actions">${square("note:edit","编辑便签","edit")}${square("note:delete","删除便签","trash")}</div>`)}<div class="detail"><div><h3>${esc(current[0])}</h3><p>${esc(folderLabel(current[1]))} · 更新于 ${esc(current[2])}</p></div><div class="note-body">${esc(current[3])}</div><div class="actions">${action("note:edit","编辑内容","edit")}</div></div></section>` :
     `<section class="card">${empty("note","暂无便签","新建便签，把手头的想法记下来。")}</section>`;
   return header("notes",action("note:new","新建便签","plus","primary")) + `<div class="notes-split">${tree}${detail}</div>`;
 }
@@ -311,7 +346,14 @@ function settings(sub) {
 }
 
 
-const folderNames = new Set(notes.map(note => note[1]));
+notes.forEach((note,index) => {
+  note[1] = "/" + note[1];
+  note[4] = "preview-" + index;
+});
+const folderNames = new Set([rootFolder,...notes.map(note => note[1])]);
+let nextPreviewNote = notes.length;
+let noteOrder = [...folderNames].filter(key => key !== rootFolder).map(folderId).concat(notes.map(note => noteId(note[4])));
+notes.forEach(note => revealFolder(note[1]));
 
 function applyTheme() {
   const effective = theme === "system" ? (systemTheme.matches ? "dark" : "light") : theme;
@@ -338,13 +380,16 @@ const renderPages = {
 
 function render(keepFocus = false, resetScroll = false) {
   const {page,sub} = route();
+  if (page !== "notes") endNoteDrag();
+  clearNoteMenu();
   const oldControl = keepFocus ? document.activeElement?.dataset?.action : null;
+  const oldNode = keepFocus ? document.activeElement?.dataset?.noteNode : null;
   const previousScroll = resetScroll ? 0 : main.scrollTop;
   renderFrame(page);
   main.innerHTML = renderPages[page](sub);
   main.scrollTop = previousScroll;
   if (oldControl && !dialog.open) {
-    const replacement = [...document.querySelectorAll("[data-action]")].find(node => node.dataset.action === oldControl && !node.disabled && !dialog.contains(node));
+    const replacement = [...document.querySelectorAll("[data-action]")].find(node => node.dataset.action === oldControl && (!oldNode || node.dataset.noteNode === oldNode) && !node.disabled && !dialog.contains(node));
     (replacement || main).focus({preventScroll:true});
   }
 }
@@ -432,22 +477,317 @@ function invalid(form, name, message) {
   return false;
 }
 
-function noteDialog(idx = null) {
-  const note = notes[idx] || ["",[...folderNames][0] || "随手记","",""];
-  openDialog(idx === null ? "新建便签" : "编辑便签","",inputField("标题","name",note[0],{placeholder:"给便签起个标题"}) +
-    selectField("保存目录","folder",Array.from(folderNames),note[1]) + `<label class="form-label">内容<textarea class="field" name="body" placeholder="把想法记在这里">${esc(note[3])}</textarea></label>`,
-    "保存", (data, form) => {
-      const title = data.get("name").trim();
-      if (!title) return invalid(form,"name","请输入标题。");
-      const updated = [title,data.get("folder"),"刚刚",data.get("body")];
-      if (idx === null) {
-        notes.unshift(updated);
-        activeNote = 0;
-      } else notes[idx] = updated;
-      if (route().page === "notes") render();
-      else go("notes");
-      showToast("已保存便签");
+function noteFolderField(folder, locked) {
+  if (locked) return `<input type="hidden" name="folder" value="${esc(folder)}">`;
+  return `<label class="form-label">保存目录<select class="field" name="folder" aria-label="保存目录">${[...folderNames].map(key =>
+    `<option value="${esc(key)}" ${key === folder ? "selected" : ""}>${esc(folderLabel(key))}</option>`).join("")}</select></label>`;
+}
+
+function noteDialog(index = null, folder = null) {
+  const note = notes[index] || ["",folder || selectedFolder,"",""];
+  openDialog(index === null ? "新建便签" : "编辑便签","",inputField("标题","name",note[0],{placeholder:"给便签起个标题"}) +
+    noteFolderField(note[1],folder !== null) + `<label class="form-label">内容<textarea class="field" name="body" placeholder="把想法记在这里">${esc(note[3])}</textarea></label>`,
+    "保存", async (data, form) => {
+      const name = data.get("name").trim();
+      if (!name) return invalid(form,"name","请输入标题。");
+      await changeNotes("save",{key:note[4] || "",name,folder:data.get("folder"),body:data.get("body")},"已保存便签");
+      if (route().page !== "notes") go("notes");
     });
+}
+
+function noteFolderDialog(parent) {
+  return openDialog("新建目录","",inputField("目录名","name",""),"创建",async (data,form) => {
+    const name = data.get("name").trim();
+    if (!name) return invalid(form,"name","请输入目录名。");
+    await changeNotes("folder",{name,folder:parent},"已创建目录");
+  });
+}
+
+function clearNoteMenu(restore = false) {
+  const menu = document.querySelector(".note-menu");
+  if (!menu) return;
+  const {anchor} = menu;
+  menu.remove();
+  if (restore) {
+    anchor.focus({preventScroll:true});
+    // Keep the same node focused if a menu action opens a dialog.
+    if (dialog.open) restoreFocus = anchor;
+  }
+}
+
+function noteContextMenu(node, x, y) {
+  clearNoteMenu();
+  const id = node.dataset.noteNode;
+  const directory = id.startsWith("d");
+  const key = id.slice(1);
+  const title = directory ? folderName(key) : notes.find(note => note[4] === key)?.[0];
+  if (!title) return;
+  if (directory) selectedFolder = key;
+  const entries = [
+    ...(directory ? [
+      ["创建便签",false,() => noteDialog(null,key)],
+      ["创建目录",false,() => noteFolderDialog(key)]
+    ] : []),
+    [directory ? "删除目录" : "删除便签",key === rootFolder,() => {
+      const description = "将删除「"+title+"」"+(directory ? "及其中所有便签。" : "。");
+      openDialog(directory ? "删除目录" : "删除便签","",notice(esc(description),"alert","warn"),"删除",
+        () => changeNotes(directory ? "delete-folder" : "delete",{key},directory ? "已删除目录" : "已删除便签"),true);
+    }],
+    ["重命名",key === rootFolder,() => openDialog("重命名","",inputField(directory ? "目录名" : "标题","name",title),"保存",
+      async (data,form) => {
+        const name = data.get("name").trim();
+        if (!name) return invalid(form,"name","请输入名称。");
+        await changeNotes(directory ? "rename-folder" : "rename",{key,name},"已重命名");
+      })]
+  ];
+  const menu = document.createElement("div");
+  menu.className = "note-menu";
+  menu.setAttribute("role","menu");
+  menu.setAttribute("aria-label",title);
+  menu.anchor = node;
+  for (const [label,disabled,run] of entries) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role","menuitem");
+    button.textContent = label;
+    button.disabled = disabled;
+    button.onclick = () => { clearNoteMenu(true); run(); };
+    menu.append(button);
+  }
+  menu.addEventListener("keydown",event => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      clearNoteMenu(true);
+    } else if (["ArrowDown","ArrowUp","Home","End"].includes(event.key)) {
+      event.preventDefault();
+      const buttons = [...menu.querySelectorAll("button:enabled")];
+      const index = buttons.indexOf(document.activeElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length-1 :
+        (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+    }
+  });
+  document.body.append(menu);
+  const bounds = menu.getBoundingClientRect();
+  menu.style.left = Math.max(4,Math.min(x,innerWidth-bounds.width-4))+"px";
+  menu.style.top = Math.max(4,Math.min(y,innerHeight-bounds.height-4))+"px";
+  menu.querySelector("button:enabled")?.focus({preventScroll:true});
+}
+
+document.addEventListener("contextmenu",event => {
+  const node = event.target.closest("[data-note-node]");
+  if (!node) return;
+  event.preventDefault();
+  noteContextMenu(node,event.clientX,event.clientY);
+});
+document.addEventListener("keydown",event => {
+  const node = event.target.closest("[data-note-node]");
+  if (!node || (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))) return;
+  event.preventDefault();
+  const bounds = node.getBoundingClientRect();
+  noteContextMenu(node,bounds.left,bounds.bottom);
+});
+document.addEventListener("pointerdown",event => {
+  if (!event.target.closest(".note-menu")) clearNoteMenu();
+});
+main.addEventListener("scroll",() => clearNoteMenu());
+
+function noteDropTarget(x, y, source) {
+  const element = document.elementFromPoint(x,y);
+  if (!element?.closest(".notes-tree")) return;
+  let node = element.closest("[data-note-node]");
+  const gap = !node && element.closest("[data-note-gap]");
+  if (gap) {
+    node = gap.firstElementChild;
+    const top = node.getBoundingClientRect().top;
+    // Only the gap above the row sorts siblings. Nested lists are not drop gaps.
+    if (y < top - 6 || y >= top) return;
+  }
+  if (!node) return;
+  const target = node.dataset.noteNode;
+  if (source === target) return;
+  const isFolder = target.startsWith("d");
+  const key = target.slice(1);
+  const bounds = node.getBoundingClientRect();
+  let position = "inside";
+  if (gap) position = "before";
+  else if (!isFolder) position = y < bounds.top + bounds.height / 2 ? "before" : "after";
+  const destination = position === "inside" ? key : isFolder ? folderParent(key) : notes.find(note => note[4] === key)?.[1];
+  if (!destination || (source.startsWith("d") && inFolder(destination,source.slice(1)))) return;
+  return {node,target,position};
+}
+
+function highlightNoteDrop(drop) {
+  if (noteDrop?.node === drop?.node && noteDrop?.position === drop?.position) return;
+  noteDrop?.node.removeAttribute("data-note-drop");
+  noteDrop = drop;
+  if (drop) drop.node.dataset.noteDrop = drop.position;
+}
+
+function updateNoteDrag() {
+  const drag = noteDrag;
+  if (!drag?.active) return;
+  // Scrolling keeps targets reachable even when they start outside the panel viewport.
+  const bounds = main.getBoundingClientRect();
+  if (drag.x >= bounds.left && drag.x < bounds.right &&
+      drag.y >= bounds.top && drag.y < bounds.bottom) {
+    const edge = 32;
+    if (drag.y < bounds.top + edge) main.scrollTop -= 8;
+    else if (drag.y >= bounds.bottom - edge) main.scrollTop += 8;
+  }
+  highlightNoteDrop(noteDropTarget(drag.x,drag.y,drag.source));
+  drag.frame = requestAnimationFrame(updateNoteDrag);
+}
+
+function endNoteDrag() {
+  const drag = noteDrag;
+  noteDrag = null;
+  if (!drag?.active) return;
+  cancelAnimationFrame(drag.frame);
+  delete main.dataset.noteDragging;
+  drag.node.removeAttribute("data-note-source");
+  highlightNoteDrop(null);
+  if (main.hasPointerCapture(drag.pointerId)) main.releasePointerCapture(drag.pointerId);
+}
+
+document.addEventListener("pointerdown",() => { suppressNoteClick = false; },true);
+main.addEventListener("pointerdown",event => {
+  const node = event.target.closest("[data-note-movable]");
+  if (!node || event.button !== 0 || !event.isPrimary || pendingNoteChange || noteDrag) return;
+  noteDrag = {
+    node, source:node.dataset.noteNode, pointerId:event.pointerId,
+    fromX:event.clientX, fromY:event.clientY, x:event.clientX, y:event.clientY, active:false
+  };
+});
+document.addEventListener("pointermove",event => {
+  const drag = noteDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+  if (drag.active) return;
+  if (Math.hypot(drag.x-drag.fromX,drag.y-drag.fromY) < 5) return;
+  drag.active = true;
+  suppressNoteClick = true;
+  main.setPointerCapture(drag.pointerId);
+  main.dataset.noteDragging = "";
+  drag.node.dataset.noteSource = "";
+  clearNoteMenu();
+  updateNoteDrag();
+});
+document.addEventListener("pointerup",event => {
+  const drag = noteDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const drop = drag.active ? noteDropTarget(event.clientX,event.clientY,drag.source) : null;
+  endNoteDrag();
+  if (drop) {
+    changeNotes("move",{source:drag.source,target:drop.target,position:drop.position},"已移动")
+      .catch(error => showToast(error.message));
+  }
+});
+function cancelNotePointer(event) {
+  if (noteDrag?.pointerId === event.pointerId) endNoteDrag();
+}
+document.addEventListener("pointercancel",cancelNotePointer);
+main.addEventListener("lostpointercapture",cancelNotePointer);
+window.addEventListener("blur",endNoteDrag);
+document.addEventListener("keydown",event => {
+  if (event.key === "Escape" && noteDrag) endNoteDrag();
+});
+main.addEventListener("click",event => {
+  if (suppressNoteClick && event.detail !== 0) {
+    suppressNoteClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+},true);
+
+async function changeNotes(action, payload, message) {
+  if (pendingNoteChange) return false;
+  pendingNoteChange = true;
+  let changed;
+  try {
+    changed = await (window.nonoLive ? window.nonoLive.changeNotes(action,payload) : previewChangeNotes(action,payload));
+  } finally {
+    pendingNoteChange = false;
+  }
+  if (changed?.folder) {
+    selectedFolder = changed.folder;
+    revealFolder(changed.folder);
+  } else if (!folderNames.has(selectedFolder)) selectedFolder = rootFolder;
+  for (const folder of expandedFolders) if (!folderNames.has(folder)) expandedFolders.delete(folder);
+  render();
+  showToast(message);
+}
+
+function previewChangeNotes(action, data) {
+  const key = data.key;
+  const index = notes.findIndex(note => note[4] === key);
+  let folder = data.folder;
+  const uniqueFolder = (parent,name,original) => {
+    const base = (parent === rootFolder ? "" : parent)+"/"+name.replace(/[\\/]/g,"_");
+    let candidate = base;
+    for (let n=2; candidate !== original && folderNames.has(candidate); n++) candidate = base+"-"+n;
+    return candidate;
+  };
+  const replaceFolder = (source,target) => {
+    if (source === target) return;
+    const shifted = key => inFolder(key,source) ? target+key.slice(source.length) : key;
+    const keys = [...folderNames].map(shifted);
+    folderNames.clear();
+    keys.forEach(key => folderNames.add(key));
+    notes.forEach(note => { note[1] = shifted(note[1]); });
+    noteOrder = noteOrder.map(id => id.startsWith("d") ? folderId(shifted(id.slice(1))) : id);
+  };
+  if (action === "folder") {
+    folder = uniqueFolder(folder,data.name);
+    folderNames.add(folder);
+    noteOrder.push(folderId(folder));
+  } else if (action === "delete-folder") {
+    for (const dir of folderNames) if (inFolder(dir,key)) folderNames.delete(dir);
+    for (let i=notes.length-1;i>=0;i--) {
+      if (!inFolder(notes[i][1],key)) continue;
+      noteOrder = noteOrder.filter(id => id !== noteId(notes[i][4]));
+      notes.splice(i,1);
+    }
+    noteOrder = noteOrder.filter(id => !id.startsWith("d") || folderNames.has(id.slice(1)));
+  } else if (action === "rename-folder") {
+    folder = uniqueFolder(folderParent(key),data.name,key);
+    replaceFolder(key,folder);
+  } else if (action === "save") {
+    const id = key || "preview-"+(++nextPreviewNote);
+    const updated = [data.name,folder,"刚刚",data.body,id];
+    if (index < 0) {
+      noteOrder.push(noteId(id));
+      notes.unshift(updated);
+      activeNote = 0;
+    } else {
+      notes[index] = updated;
+      activeNote = index;
+    }
+  } else if (action === "delete") {
+    notes.splice(index,1);
+    noteOrder = noteOrder.filter(id => id !== noteId(key));
+  } else if (action === "rename") {
+    notes[index][0] = data.name;
+    activeNote = index;
+    folder = notes[index][1];
+  } else if (action === "move") {
+    const {source,target,position} = data;
+    const sourceKey = source.slice(1), targetKey = target.slice(1);
+    folder = position === "inside" ? targetKey : target.startsWith("d") ? folderParent(targetKey) :
+      notes.find(note => note[4] === targetKey)[1];
+    let moved = source;
+    if (source.startsWith("d")) {
+      const newKey = uniqueFolder(folder,folderName(sourceKey),sourceKey);
+      replaceFolder(sourceKey,newKey);
+      moved = folderId(newKey);
+    } else notes.find(note => note[4] === sourceKey)[1] = folder;
+    noteOrder = noteOrder.filter(id => id !== moved);
+    const anchor = noteOrder.indexOf(target);
+    noteOrder.splice(position === "inside" ? noteOrder.length : anchor + (position === "after" ? 1 : 0),0,moved);
+  }
+  activeNote = Math.min(activeNote,Math.max(0,notes.length-1));
+  return {folder};
 }
 
 function deleteDialog(name, label, callback) {
@@ -574,28 +914,30 @@ function dispatch(name) {
   if (name === "preview:save") return showToast("保存图片操作演示");
   if (group === "note") {
     if (verb === "new") return noteDialog();
-    if (verb === "edit") return noteDialog(activeNote);
-    if (verb === "delete") return deleteDialog(notes[activeNote][0],"便签",() => {
-      notes.splice(activeNote,1);
-      activeNote = Math.max(0,Math.min(activeNote,notes.length-1));
-    });
+    if (verb === "edit" && notes[activeNote]) return noteDialog(activeNote);
+    if (verb === "delete" && notes[activeNote]) {
+      const note = notes[activeNote];
+      return openDialog("删除便签","",notice("将删除「"+esc(note[0])+"」。","alert","warn"),"删除",
+        () => changeNotes("delete",{key:note[4]},"已删除便签"),true);
+    }
     activeNote = Number(value);
+    if (notes[activeNote]) {
+      selectedFolder = notes[activeNote][1];
+      revealFolder(selectedFolder);
+    }
     if (verb === "open") return go("notes");
     return render(true);
   }
-  if (name === "folder:new") return openDialog("新建目录","用目录归类相关便签。",inputField("目录名","name",""),"创建",(data,form) => {
-    const folder = data.get("name").trim();
-    if (!folder || folderNames.has(folder)) return invalid(form,"name",folder ? "该目录已存在。" : "请输入目录名。");
-    folderNames.add(folder);
-    render();
-    showToast("已创建目录");
-  });
-  if (name === "notes:path") return openDialog("便签保存位置","输入用于保存诺诺便签的文件夹路径。",inputField("目录","path",notePath),"保存",(data,form) => {
+  if (name === "folder:new") return noteFolderDialog(selectedFolder);
+  if (name === "notes:path") return openDialog("便签保存位置","输入用于保存诺诺便签的文件夹路径。",inputField("目录","path",notePath),"保存",async (data,form) => {
     const path = data.get("path").trim();
     if (!path) return invalid(form,"path","请输入目录。");
-    notePath = path;
-    render();
-    showToast("已更新保存位置");
+    if (window.nonoLive) await changeNotes("path",{path},"已更新保存位置");
+    else {
+      notePath = path;
+      render();
+      showToast("已更新保存位置");
+    }
   });
   if (name === "codex:refresh") return showToast("当前 Codex 状态："+petStates[codexState][0]);
   if (name === "translation") return translationDialog();
@@ -618,6 +960,14 @@ function dispatch(name) {
 
 document.addEventListener("click", event => {
   const control = event.target.closest("[data-action]");
+  if (control?.dataset.action === "folder:toggle") {
+    const key = control.dataset.folderKey;
+    selectedFolder = key;
+    if (expandedFolders.has(key)) expandedFolders.delete(key);
+    else expandedFolders.add(key);
+    render(true);
+    return;
+  }
   if (!control || control.disabled) return;
   if (control.dataset.keyLabel) {
     if (window.nonoLive) return window.nonoLive.editKey(control);

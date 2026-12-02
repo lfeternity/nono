@@ -8416,7 +8416,7 @@ $result.Text";
 
             List<string[]> rows = PanelStorage.LoadRows(PanelStorage.NotesIndexFile);
             bool changed = EnsureRootInitialized(rows, root);
-            if (!HasManagedContent(rows, root))
+            if (changed && !HasManagedContent(rows, root))
             {
                 string inbox = UniqueDirectoryPath(root, "默认");
                 Directory.CreateDirectory(inbox);
@@ -8584,6 +8584,160 @@ $result.Text";
             }
         }
 
+        public static string TreeKey(string root, string path)
+        {
+            return "/" + GetRelativePath(root, path).Replace('\\', '/');
+        }
+
+        public static string[] TreeOrder(string root)
+        {
+            var order = new List<string>();
+            foreach (string[] row in PanelStorage.LoadRows(PanelStorage.NotesIndexFile))
+            {
+                if (!IsEntryForRoot(row, root) || row.Length < 3) continue;
+                string path = ResolveEntryPath(root, row[2]);
+                if (String.IsNullOrEmpty(path)) continue;
+                if (row[1] == DirectoryEntryKind) order.Add("d" + TreeKey(root, path));
+                else if (row[1] == NoteEntryKind) order.Add("n" + TreeKey(root, path));
+            }
+            return order.ToArray();
+        }
+
+        public static void EnsureTreePath(string path)
+        {
+            string root = NormalizeDirectoryPath(Root);
+            if (String.IsNullOrEmpty(path) || !IsInsideOrEqualRoot(root, path))
+                throw new InvalidOperationException("便签路径必须位于当前保存位置内。");
+
+            for (string current = NormalizeDirectoryPath(path); !PathsEqual(current, root); current = Path.GetDirectoryName(current))
+            {
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("不能操作通过文件系统链接指向的便签或目录。");
+            }
+        }
+
+        public static string Relocate(string source, bool folder, string parent, string title,
+            string anchor = null, bool after = false, bool append = false)
+        {
+            string root = NormalizeDirectoryPath(Root);
+            if (!IsInsideRoot(root, source) || !IsInsideOrEqualRoot(root, parent) ||
+                (folder && IsSameOrDescendant(source, parent)))
+                throw new InvalidOperationException("不能移动根目录或把目录移入自身及其子目录。");
+            EnsureTreePath(source);
+            EnsureTreePath(parent);
+            if (anchor != null)
+            {
+                if (PathsEqual(source, anchor) || !PathsEqual(parent, Path.GetDirectoryName(anchor)))
+                    throw new InvalidOperationException("无效的移动位置。");
+                EnsureTreePath(anchor);
+            }
+
+            var rows = PanelStorage.LoadRows(PanelStorage.NotesIndexFile);
+            var indexedPaths = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (string[] row in rows)
+            {
+                if (!IsEntryForRoot(row, root) || row.Length < 3 ||
+                    (row[1] != DirectoryEntryKind && row[1] != NoteEntryKind)) continue;
+                string path = ResolveEntryPath(root, row[2]);
+                if (!String.IsNullOrEmpty(path)) indexedPaths[path] = row;
+            }
+
+            string[] sourceRow;
+            string[] anchorRow = null;
+            if (!indexedPaths.TryGetValue(source, out sourceRow) || (anchor != null && !indexedPaths.TryGetValue(anchor, out anchorRow)))
+                throw new InvalidOperationException("便签或目录已不存在。");
+
+            string name = title ?? (folder ? Path.GetFileName(source) : Path.GetFileNameWithoutExtension(source));
+            string extension = folder ? "" : Path.GetExtension(source);
+            string target = Path.Combine(parent, name + extension);
+            if (!PathsEqual(source, target) && (File.Exists(target) || Directory.Exists(target) || indexedPaths.ContainsKey(target)))
+            {
+                for (int suffix = 2; ; suffix++)
+                {
+                    target = Path.Combine(parent, name + "-" + suffix.ToString(CultureInfo.InvariantCulture) + extension);
+                    if (!File.Exists(target) && !Directory.Exists(target) && !indexedPaths.ContainsKey(target)) break;
+                }
+            }
+
+            bool changePath = !String.Equals(source, target, StringComparison.Ordinal);
+            if (changePath)
+            {
+                if (folder) EnsureManagedSubtree(source, indexedPaths);
+                foreach (var entry in indexedPaths)
+                {
+                    if (PathsEqual(source, entry.Key) || (folder && IsInsideRoot(source, entry.Key)))
+                        entry.Value[2] = GetRelativePath(root, target + entry.Key.Substring(source.Length));
+                }
+            }
+
+            if (anchorRow != null)
+            {
+                rows.Remove(sourceRow);
+                rows.Insert(rows.IndexOf(anchorRow) + (after ? 1 : 0), sourceRow);
+            }
+            else if (append || !PathsEqual(Path.GetDirectoryName(source), parent))
+            {
+                rows.Remove(sourceRow);
+                rows.Add(sourceRow);
+            }
+            else if (!changePath) return source;
+
+            if (changePath) MoveTreeEntry(source, target, folder);
+            try
+            {
+                string index = PanelStorage.NotesIndexFile;
+                string staged = index + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    PanelStorage.SaveRows(staged, rows);
+                    File.Replace(staged, index, null);
+                }
+                finally
+                {
+                    if (File.Exists(staged)) File.Delete(staged);
+                }
+            }
+            catch
+            {
+                if (changePath) MoveTreeEntry(target, source, folder);
+                throw;
+            }
+            return target;
+        }
+
+        private static void EnsureManagedSubtree(string source, Dictionary<string, string[]> indexedPaths)
+        {
+            foreach (string child in Directory.EnumerateFileSystemEntries(source))
+            {
+                string[] entry;
+                FileAttributes attributes = File.GetAttributes(child);
+                bool directory = (attributes & FileAttributes.Directory) != 0;
+                if ((attributes & FileAttributes.ReparsePoint) != 0 || !indexedPaths.TryGetValue(child, out entry) ||
+                    entry[1] != (directory ? DirectoryEntryKind : NoteEntryKind))
+                    throw new InvalidOperationException("该目录包含未由诺诺管理的文件或目录，无法移动。");
+                if (directory) EnsureManagedSubtree(child, indexedPaths);
+            }
+        }
+
+        private static void MoveTreeEntry(string source, string target, bool folder)
+        {
+            Action<string, string> move = folder ? (Action<string, string>)Directory.Move : File.Move;
+            if (!PathsEqual(source, target))
+            {
+                move(source, target);
+                return;
+            }
+
+            string staged = Path.Combine(Path.GetDirectoryName(source), ".nono-" + Guid.NewGuid().ToString("N"));
+            move(source, staged);
+            try { move(staged, target); }
+            catch
+            {
+                move(staged, source);
+                throw;
+            }
+        }
+
         public static void RemoveNote(string path)
         {
             string root = NormalizeDirectoryPath(Root);
@@ -8603,6 +8757,7 @@ $result.Text";
                 throw new InvalidOperationException("不能删除便签根目录。");
             }
 
+            EnsureTreePath(target);
             List<string[]> rows = PanelStorage.LoadRows(PanelStorage.NotesIndexFile);
             List<string> files = new List<string>();
             List<string> directories = new List<string>();
@@ -8628,6 +8783,11 @@ $result.Text";
                     directories.Add(entryPath);
                 }
             }
+
+            foreach (string file in files)
+                if (File.Exists(file)) EnsureTreePath(file);
+            foreach (string directory in directories)
+                if (Directory.Exists(directory)) EnsureTreePath(directory);
 
             for (int i = 0; i < files.Count; i++)
             {

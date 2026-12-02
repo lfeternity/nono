@@ -73,11 +73,15 @@ async function refreshClips() {
 }
 
 function loadNotes(value) {
+  const selected = value.selected ?? notes[activeNote]?.[4];
   notes.splice(0,notes.length,...value.records);
   folderNames.clear();
   value.folders.forEach(item => folderNames.add(item));
+  noteOrder = value.order;
   notePath = value.path;
-  activeNote = Math.min(activeNote,Math.max(0,notes.length-1));
+  const index = notes.findIndex(note => note[4] === selected);
+  activeNote = index < 0 ? Math.min(activeNote,Math.max(0,notes.length-1)) : index;
+  if (notes[activeNote] && value.selected) revealFolder(notes[activeNote][1]);
 }
 
 function loadKeys(keys) {
@@ -110,19 +114,6 @@ function nativeEntryDialog(page, idx) {
       searchTerm = "";
       render();
       showToast("已保存"+label+"入口");
-    });
-}
-
-function nativeNoteDialog(idx) {
-  const note = notes[idx] || ["",[...folderNames][0],"",""];
-  openDialog(idx === null ? "新建便签" : "编辑便签","",inputField("标题","name",note[0],{placeholder:"给便签起个标题"}) +
-    selectField("保存目录","folder",[...folderNames],note[1]) + `<label class="form-label">内容<textarea class="field" name="body" placeholder="把想法记在这里">${esc(note[3])}</textarea></label>`,
-    "保存",async data => {
-      loadNotes(await request("notes",{action:"save",key:note[4] ?? "",name:data.get("name"),folder:data.get("folder"),body:data.get("body")}));
-      activeNote = 0;
-      if (route().page === "notes") render();
-      else go("notes");
-      showToast("已保存便签");
     });
 }
 
@@ -191,6 +182,11 @@ function takeClipIndex() {
 }
 
 window.nonoLive = {
+  async changeNotes(action,payload) {
+    const value = await request("notes",{action,...payload});
+    loadNotes(value);
+    return value;
+  },
   systemDark:false, saveTheme, queryPort, editKey:nativeEditKey, takeClipIndex, recentClipboard, metrics:metricRows, portRows,
   swatch:() => `<span class="sample-swatch" style="background:${currentColor}"></span><strong class="mono">${currentColor}</strong>`,
 };
@@ -261,26 +257,6 @@ async function runNativeAction(name) {
     catch (error) { item[6] = "error"; throw error; }
     finally { if (route().page === "clipboard") render(true); }
     return;
-  }
-  if (group === "note") {
-    if (verb === "new" || verb === "edit") return nativeNoteDialog(verb === "new" ? null : activeNote);
-    if (verb === "delete") {
-      const note = notes[activeNote];
-      return nativeConfirm("删除便签","将删除「"+note[0]+"」。","删除",async () => {
-        loadNotes(await request("notes",{action:"delete",key:note[4]}));
-        render();
-        showToast("已删除便签");
-      });
-    }
-  }
-  if (name === "folder:new" || name === "notes:path") {
-    const folder = name === "folder:new";
-    return openDialog(folder ? "新建目录" : "便签保存位置",folder ? "用目录归类相关便签。" : "输入用于保存诺诺便签的文件夹路径。",
-      inputField(folder ? "目录名" : "目录","value",folder ? "" : notePath),folder ? "创建" : "保存",async data => {
-        loadNotes(await request("notes",{action:folder ? "folder" : "path",name:data.get("value"),path:data.get("value")}));
-        render();
-        showToast(folder ? "已创建目录" : "已更新保存位置");
-      });
   }
   if (name === "translation") return nativeTranslationDialog();
   if (name === "translation-run") return openDialog("翻译框选区域","选择屏幕区域后，诺诺会在原位置显示译文。",
@@ -374,6 +350,8 @@ request("init").then(state => {
   clips.text = [];
   clips.image = [];
   folderNames.clear();
+  folderNames.add(rootFolder);
+  noteOrder = [];
   main.hidden = false;
   render();
   report(error);
