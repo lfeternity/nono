@@ -304,7 +304,7 @@ function notesPage() {
       ${open && rows.length ? `<ul>${rows.map(item => item.directory ? renderFolder(item.key) :
         `<li data-note-gap><button type="button" class="note-node" data-note-node="${esc(item.id)}" data-action="note:select:${item.index}" data-note-movable aria-pressed="${item.index === activeNote}">${icon("note")}<span>${esc(item.title)}</span></button></li>`).join("")}</ul>` : ""}</li>`;
   };
-  const tree = `<section class="card">${section("便签目录","folder",square("folder:new","新建目录","plus"))}<ul class="notes-tree" aria-label="便签目录">${renderFolder(rootFolder)}</ul></section>`;
+  const tree = `<section class="card">${section("便签目录","folder",square("folder:new","新建","plus"))}<ul class="notes-tree" aria-label="便签目录">${renderFolder(rootFolder)}</ul></section>`;
   const folder = noteFolderInfo.get(selectedFolder);
   const folderRows = children.get(selectedFolder) || [];
   const subfolderCount = folderRows.filter(item => item.directory).length;
@@ -317,7 +317,7 @@ function notesPage() {
     </dl></section>` :
     current ? `<section class="card">${section("便签详情","note",`<div class="actions">${square("note:edit","编辑便签","edit")}${square("note:delete","删除便签","trash")}</div>`)}<div class="detail"><div><h3>${esc(current[0])}</h3><p>${esc(folderLabel(current[1]))} · 更新于 ${esc(current[2])}</p></div><div class="note-body">${esc(current[3])}</div><div class="actions">${action("note:edit","编辑内容","edit")}</div></div></section>` :
     `<section class="card">${empty("note","暂无便签","新建便签，把手头的想法记下来。")}</section>`;
-  return header("notes",action("note:new","新建便签","plus","primary")) + `<div class="notes-split">${tree}${detail}</div>`;
+  return header("notes") + `<div class="notes-split">${tree}${detail}</div>`;
 }
 
 function appearance() {
@@ -507,7 +507,8 @@ function noteFolderField(folder, locked) {
 
 function noteDialog(index = null, folder = null) {
   const note = notes[index] || ["",folder || selectedFolder,"",""];
-  openDialog(index === null ? "新建便签" : "编辑便签","",inputField("标题","name",note[0],{placeholder:"给便签起个标题"}) +
+  const location = folder === null ? "" : noteCreateLocation(folder);
+  openDialog(index === null ? "新建便签" : "编辑便签",location,inputField("标题","name",note[0],{placeholder:"给便签起个标题"}) +
     noteFolderField(note[1],folder !== null) + `<label class="form-label">内容<textarea class="field" name="body" placeholder="把想法记在这里">${esc(note[3])}</textarea></label>`,
     "保存", async (data, form) => {
       const name = data.get("name").trim();
@@ -518,11 +519,26 @@ function noteDialog(index = null, folder = null) {
 }
 
 function noteFolderDialog(parent) {
-  return openDialog("新建目录","",inputField("目录名","name",""),"创建",async (data,form) => {
+  return openDialog("新建目录",noteCreateLocation(parent),inputField("目录名","name",""),"创建",async (data,form) => {
     const name = data.get("name").trim();
     if (!name) return invalid(form,"name","请输入目录名。");
     await changeNotes("folder",{name,folder:parent},"已创建目录");
   });
+}
+
+function noteCreateLocation(parent) {
+  return `将在「${esc(folderLabel(parent))}」中创建`;
+}
+
+function noteCreateDialog(parent) {
+  openDialog("新建",noteCreateLocation(parent),`<div class="actions">
+    <button type="button" class="btn" data-note-create="folder">${icon("folder")}创建目录</button>
+    <button type="button" class="btn" data-note-create="note">${icon("note")}创建便签</button>
+  </div>`);
+  const folderButton = dialog.querySelector('[data-note-create="folder"]');
+  folderButton.addEventListener("click",() => noteFolderDialog(parent));
+  dialog.querySelector('[data-note-create="note"]').addEventListener("click",() => noteDialog(null,parent));
+  folderButton.focus();
 }
 
 function clearNoteMenu(restore = false) {
@@ -957,7 +973,7 @@ function dispatch(name) {
     if (verb === "open") return go("notes");
     return render(true);
   }
-  if (name === "folder:new") return noteFolderDialog(selectedFolder);
+  if (name === "folder:new") return noteCreateDialog(selectedFolder);
   if (name === "notes:path") return openDialog("便签保存位置","输入用于保存诺诺便签的文件夹路径。",inputField("目录","path",notePath),"保存",async (data,form) => {
     const path = data.get("path").trim();
     if (!path) return invalid(form,"path","请输入目录。");
