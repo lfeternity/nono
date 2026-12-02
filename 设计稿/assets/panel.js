@@ -208,8 +208,14 @@ function entryRows(id) {
 
 function entryPage(id) {
   const {content,count} = entryRows(id);
-  return header(id,action("entry:new",id === "links" ? "新建网址" : "新建应用","plus","primary")) + `<section class="card">
-    <div class="table-tools"><label class="field-search">${icon("search")}<input id="entry-search" aria-label="筛选入口" placeholder="搜索关键词或目标" value="${esc(searchTerm)}"></label><span class="soft" id="entry-count">${count} 个入口</span></div>
+  return header(id) + `<section class="card entry-card">
+    <div class="table-tools">
+      <label class="field-search">${icon("search")}<input id="entry-search" aria-label="筛选入口" placeholder="搜索关键词或目标" value="${esc(searchTerm)}"></label>
+      <div class="table-tools-actions">
+        <span class="soft" id="entry-count">${count} 个入口</span>
+        ${action("entry:new",id === "links" ? "新建网址" : "新建应用","plus","primary")}
+      </div>
+    </div>
     <div id="entry-list">${content}</div>
   </section>`;
 }

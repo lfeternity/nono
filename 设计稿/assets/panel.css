@@ -173,9 +173,16 @@ kbd { font-family:var(--mono); border:1px solid var(--line-strong); border-radiu
 .field-search .icon { width:15px; height:15px }
 .field-search input { color:var(--text); min-width:0; border:0; width:100%; outline:none; background:none; font-size:12px }
 .field-search input::placeholder,.field::placeholder { color:var(--soft) }
+.entry-card { container:entry-card / inline-size }
 .table-tools { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px }
-.table-tools .field-search { width:min(260px,65%) }
-.table-tools .soft { font-size:12px }
+.table-tools .field-search { width:260px; min-width:0 }
+.table-tools-actions { display:flex; align-items:center; gap:12px; flex:none; white-space:nowrap }
+.table-tools-actions .soft { font-size:12px }
+@container entry-card (max-width:420px) {
+  .table-tools { flex-direction:column-reverse; align-items:stretch }
+  .table-tools .field-search { width:100% }
+  .table-tools-actions { justify-content:space-between }
+}
 .table-wrap { overflow:auto }
 table { border-collapse:collapse; width:100%; font-size:12px }
 th { text-align:left; background:var(--input); color:var(--soft); font-size:11px; font-weight:600; white-space:nowrap }
