@@ -243,7 +243,7 @@ standalone\bin\Release\net48\NoNo-Standalone.exe
 .\installer\build.ps1
 ```
 
-脚本会构建桌宠、WiX MSI 和一键 EXE 安装器，并将 `NoNo-Desktop-Pet-1.0.7-x64.msi`、`NoNo-Desktop-Pet-Setup-1.0.7-x64.exe` 与便携版 EXE 输出到 `release` 目录。双击 EXE 只显示安装进度，不显示安装向导，完成后会自动启动诺诺。构建过程会提取 EXE 的内嵌 MSI 并核对 SHA-256。WiX SDK 和 .NET Framework 参考程序集会通过 NuGet 自动还原。
+脚本将一键安装器 `NoNo-Standalone.exe` 输出到 `release` 目录。双击后会显示安装进度，完成后自动启动诺诺。构建过程会提取 EXE 的内嵌 MSI 并核对 SHA-256。WiX SDK 和 .NET Framework 参考程序集会通过 NuGet 自动还原。
 
 ## 自检
 

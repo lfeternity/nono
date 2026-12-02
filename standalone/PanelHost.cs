@@ -178,7 +178,53 @@ namespace NoNoStandalone
             if (preview) return input;
             using (StreamReader reader = new StreamReader(input, Encoding.UTF8))
             {
-                string html = reader.ReadToEnd().Replace("</head>", "  <script src=\"assets/panel-native.js\" defer></script>\n</head>");
+                // The desktop panel fills the native client area. The design preview keeps its window surround.
+                const string desktopHead = @"  <style>
+    body { padding: 0; }
+    .titlebar { background: var(--main); }
+    .statusbar { display: none; }
+    .page-head {
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      margin-bottom: 16px;
+    }
+    .page-head .breadcrumb { display: none; }
+    .page-head:has(> .head-tools:empty) { margin-bottom: 0; }
+    .page-head .head-tools { margin-left: auto; }
+    .page-head > div:first-child > h1 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .page-head > div:first-child > p { display: none; }
+    body:not(.max-window) .window::after {
+      content: '';
+      position: absolute;
+      inset: 1px;
+      z-index: 3;
+      pointer-events: none;
+      border: 1px solid color-mix(in srgb, var(--line-strong) 76%, var(--main));
+      border-radius: 9px;
+    }
+    .window {
+      position: relative;
+      grid-template-rows: 41px minmax(0, 1fr);
+      max-width: none;
+      height: 100dvh;
+      min-height: 0;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+  </style>
+  <script src=""assets/panel-native.js"" defer></script>
+</head>";
+                string html = reader.ReadToEnd().Replace("</head>", desktopHead);
                 return new MemoryStream(Encoding.UTF8.GetBytes(html));
             }
         }
@@ -622,9 +668,41 @@ namespace NoNoStandalone
             catch (InvalidOperationException) { }
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UpdateWindowRegion();
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            UpdateWindowRegion();
+        }
+
+        private void UpdateWindowRegion()
+        {
+            if (preview || !IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+            if (WindowState == FormWindowState.Maximized)
+            {
+                if (Region != null) Region = null;
+                return;
+            }
+            if (Width <= 0 || Height <= 0) return;
+
+            // Match the 10 CSS-pixel outline while clipping the native WebView corners.
+            int diameter = (20 * DeviceDpi + 48) / 96;
+            // GDI excludes the right and bottom coordinates from the region.
+            IntPtr region = CreateRoundRectRgn(0, 0, Width + 1, Height + 1, diameter, diameter);
+            if (region == IntPtr.Zero) return;
+            try { Region = System.Drawing.Region.FromHrgn(region); }
+            finally { DeleteObject(region); }
+        }
+
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            UpdateWindowRegion();
             if (windowReady) Post(new { evt = "window", maximized = WindowState == FormWindowState.Maximized });
         }
 
@@ -640,6 +718,12 @@ namespace NoNoStandalone
             }
             base.Dispose(disposing);
         }
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr handle);
 
         [DllImport("user32.dll")]
         private static extern bool ReleaseCapture();

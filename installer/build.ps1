@@ -1,6 +1,9 @@
+[CmdletBinding()]
+param([switch]$StageOnly)
+
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Version = "1.0.7"
+$Version = "1.0.9"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $standaloneProject = Join-Path $projectRoot "standalone\NoNoStandalone.csproj"
@@ -9,6 +12,9 @@ $installerProject = Join-Path $PSScriptRoot "NoNoInstaller.wixproj"
 $setupProject = Join-Path $PSScriptRoot "NoNoSetup.csproj"
 $packageAppDirectory = (Join-Path $PSScriptRoot "obj\package-app\$Version") + [IO.Path]::DirectorySeparatorChar
 $packageIntermediateDirectory = (Join-Path $PSScriptRoot "obj\package-build\$Version") + [IO.Path]::DirectorySeparatorChar
+$packageStageDirectory = Join-Path $PSScriptRoot "obj\windows-release\$Version"
+$msiOutputDirectory = Join-Path $packageStageDirectory "msi"
+$setupOutputDirectory = Join-Path $packageStageDirectory "setup"
 
 dotnet build $standaloneProject -c Release "-p:OutDir=$packageAppDirectory" "-p:IntermediateOutputPath=$packageIntermediateDirectory"
 if ($LASTEXITCODE -ne 0) {
@@ -79,16 +85,13 @@ if ($missingScreenTranslationFiles.Count -gt 0) {
     throw "Screen translation runtime payload is incomplete: $($missingScreenTranslationFiles -join ', ')"
 }
 
-# Package.wxs lists every payload file explicitly. Debug symbols, caches,
-# virtual environments, and user configuration are therefore excluded.
-New-Item -ItemType Directory -Force -Path $releaseRoot | Out-Null
-
-dotnet build $installerProject -c Release -t:Rebuild -p:ProductVersion=$Version "-p:AppDir=$appDirectory"
+# Keep intermediate packages outside of the delivery directory.
+dotnet build $installerProject -c Release -t:Rebuild -p:ProductVersion=$Version "-p:AppDir=$appDirectory" "-p:OutputPath=$msiOutputDirectory"
 if ($LASTEXITCODE -ne 0) {
     throw "NoNo MSI build failed."
 }
 
-$msi = Get-ChildItem -Path $releaseRoot -Recurse -Filter "NoNo-Desktop-Pet-$Version-x64.msi" |
+$msi = Get-ChildItem -LiteralPath $msiOutputDirectory -Recurse -File -Filter "NoNo-Desktop-Pet-$Version-x64.msi" |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
 if ($null -eq $msi) {
@@ -97,13 +100,13 @@ if ($null -eq $msi) {
 
 $hash = Get-FileHash -LiteralPath $msi.FullName -Algorithm SHA256
 
-dotnet build $setupProject -c Release -t:Rebuild -p:ProductVersion=$Version "-p:MsiPath=$($msi.FullName)"
+dotnet build $setupProject -c Release -t:Rebuild -p:ProductVersion=$Version "-p:MsiPath=$($msi.FullName)" "-p:OutputPath=$setupOutputDirectory"
 if ($LASTEXITCODE -ne 0) {
     throw "NoNo EXE installer build failed."
 }
 
 $setupFileName = "NoNo-Desktop-Pet-Setup-$Version-x64.exe"
-$setupPath = Join-Path $releaseRoot $setupFileName
+$setupPath = Join-Path $setupOutputDirectory $setupFileName
 if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
     throw "The EXE installer build completed but the expected package was not found."
 }
@@ -111,7 +114,7 @@ if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
 $bundleVerifyRoot = Join-Path $PSScriptRoot ("obj\bundle-verify-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $bundleVerifyRoot | Out-Null
 $bundledMsiPath = Join-Path $bundleVerifyRoot $msi.Name
-$payloadExtraction = Start-Process -FilePath $setupPath -ArgumentList @("--extract-payload", $bundledMsiPath) -WindowStyle Hidden -Wait -PassThru
+$payloadExtraction = Start-Process -FilePath $setupPath -ArgumentList "--extract-payload `"$bundledMsiPath`"" -WindowStyle Hidden -Wait -PassThru
 if ($payloadExtraction.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $bundledMsiPath -PathType Leaf)) {
     throw "NoNo EXE installer payload extraction failed with exit code $($payloadExtraction.ExitCode)."
 }
@@ -126,25 +129,31 @@ if ($setupUiSelfTest.ExitCode -ne 0) {
 $setup = Get-Item -LiteralPath $setupPath
 $setupHash = Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256
 
-$portableFileName = "NoNo-Standalone-$Version.exe"
-$portablePath = Join-Path $releaseRoot $portableFileName
-$portableConfigPath = $portablePath + ".config"
-Copy-Item -LiteralPath $standaloneExecutable -Destination $portablePath -Force
-Copy-Item -LiteralPath (Join-Path $appDirectory "NoNo-Standalone.exe.config") -Destination $portableConfigPath -Force
-
-$portable = Get-Item -LiteralPath $portablePath
-$portableHash = Get-FileHash -LiteralPath $portable.FullName -Algorithm SHA256
-$checksumPath = Join-Path $releaseRoot "SHA256SUMS.txt"
-$checksumLines = @(
-    "$($portableHash.Hash) *$($portable.Name)",
-    "$($hash.Hash) *$($msi.Name)",
-    "$($setupHash.Hash) *$($setup.Name)"
-)
-[IO.File]::WriteAllLines($checksumPath, $checksumLines, (New-Object Text.UTF8Encoding($false)))
-
-Write-Host "Built MSI: $($msi.FullName)"
-Write-Host "MSI SHA256: $($hash.Hash)"
 Write-Host "Built EXE installer: $($setup.FullName)"
 Write-Host "EXE installer SHA256: $($setupHash.Hash)"
-Write-Host "Built portable EXE: $($portable.FullName)"
-Write-Host "Portable EXE SHA256: $($portableHash.Hash)"
+if ($StageOnly) { return }
+
+New-Item -ItemType Directory -Force -Path $releaseRoot | Out-Null
+$deliveryPath = Join-Path $releaseRoot "NoNo-Standalone.exe"
+$otherPackages = @(Get-ChildItem -LiteralPath $releaseRoot -File -Force | Where-Object {
+    $_.Extension -in ".exe", ".msi" -and $_.FullName -ne $deliveryPath
+})
+if ($otherPackages.Count -gt 0) {
+    throw "Unexpected packages in release: $($otherPackages.Name -join ', ')"
+}
+
+$pendingPath = Join-Path $releaseRoot (".nono-" + [Guid]::NewGuid().ToString("N") + ".pending")
+try {
+    Copy-Item -LiteralPath $setupPath -Destination $pendingPath
+    if ((Get-FileHash -LiteralPath $pendingPath -Algorithm SHA256).Hash -ne $setupHash.Hash) {
+        throw "The copied EXE does not match the verified installer."
+    }
+    if (Test-Path -LiteralPath $deliveryPath -PathType Leaf) {
+        [IO.File]::Replace($pendingPath, $deliveryPath, [NullString]::Value)
+    } else {
+        [IO.File]::Move($pendingPath, $deliveryPath)
+    }
+} finally {
+    if (Test-Path -LiteralPath $pendingPath) { Remove-Item -LiteralPath $pendingPath -Force }
+}
+Write-Host "Published: $deliveryPath"

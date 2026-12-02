@@ -79,13 +79,26 @@ h1 { font-size:34px; line-height:1.1; letter-spacing:-.035em; font-weight:700 }
 .btn.negative:hover { background:color-mix(in srgb,var(--bad) 13%,var(--surface)) }
 .btn.flat { background:none; border-color:transparent; color:var(--muted) }
 .btn.flat:hover { color:var(--text); background:var(--hover) }
-.command { background:var(--surface); color:var(--muted); font-weight:400; min-width:208px; justify-content:flex-start; border-color:var(--line) }
+.command { background:var(--surface); color:var(--muted); font-weight:400; width:184px; justify-content:flex-start; border-color:var(--line) }
 .command kbd { margin-left:auto }
 kbd { font-family:var(--mono); border:1px solid var(--line-strong); border-radius:5px; padding:2px 5px; font-size:10px; line-height:1.25; font-weight:400; color:var(--muted); white-space:nowrap }
 .square { width:36px; padding:0; border-color:var(--line); background:var(--surface); color:var(--muted) }
-.hero { min-height:239px; isolation:isolate; position:relative; display:flex; align-items:center; overflow:hidden; border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line)); border-radius:15px; background:linear-gradient(101deg,var(--hero-left) 26%,var(--hero-right) 100%) }
-.hero-copy { position:relative; z-index:1; width:57%; padding:25px 0 25px 25px }
-.hero-top { display:flex; align-items:center; gap:12px; color:var(--muted); font-weight:600; font-size:12px; margin-bottom:13px }
+.overview-heading { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+.hero { --hero-inset:24px; min-height:239px; container-type:inline-size; isolation:isolate; display:grid; grid-template-rows:auto 1fr; overflow:hidden; border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line)); border-radius:15px; background:linear-gradient(101deg,var(--hero-left) 26%,var(--hero-right) 100%) }
+.hero-top { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:14px var(--hero-inset) 0 }
+.hero-status,.hero-tools { display:flex; align-items:center; gap:8px; white-space:nowrap }
+.hero-status { color:var(--muted); font-weight:600; font-size:12px }
+.hero-tools { flex:none }
+.hero-body { position:relative; display:flex; align-items:center; padding-top:4px }
+.hero-copy { position:relative; z-index:1; width:57%; padding:14px 0 18px var(--hero-inset) }
+@container (max-width:680px) {
+  .hero-tools .command { width:auto }
+  .hero-tools kbd { display:none }
+}
+@container (max-width:340px) {
+  .hero-tools .command { width:36px; justify-content:center; padding:0 }
+  .hero-tools .command span { display:none }
+}
 .pill { display:inline-flex; align-items:center; gap:6px; padding:3px 8px; border:1px solid color-mix(in srgb,currentColor 28%,transparent); border-radius:999px; font-size:11px; font-weight:650; color:var(--good); background:color-mix(in srgb,currentColor 9%,transparent); white-space:nowrap }
 .pill.waiting { color:var(--warn) }
 .pill.running,.pill.review { color:var(--info) }
@@ -96,16 +109,16 @@ kbd { font-family:var(--mono); border:1px solid var(--line-strong); border-radiu
 .hero h2 { font-size:32px; letter-spacing:-.025em; line-height:1.17 }
 .hero p { color:var(--muted); font-size:13px; line-height:1.55; margin:11px 0 20px }
 .actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
-.stage { position:absolute; inset:0 0 0 51%; overflow:hidden; pointer-events:none; --center:52%; }
+.stage { position:absolute; inset:4px 0 0 51%; overflow:hidden; pointer-events:none; --center:52%; }
 .stage::before { content:""; position:absolute; inset:0; background:linear-gradient(var(--hero-grid) 1px,transparent 1px),linear-gradient(90deg,var(--hero-grid) 1px,transparent 1px); background-size:23px 23px; mask-image:radial-gradient(ellipse at 55% 52%,#000 14%,transparent 74%) }
 .stage::after { content:""; position:absolute; left:var(--center); top:50%; width:335px; height:197px; transform:translate(-50%,-50%); background:radial-gradient(ellipse,color-mix(in srgb,var(--accent) 21%,transparent),transparent 69%); z-index:-1 }
-.ring { width:232px; height:232px; position:absolute; left:var(--center); top:50%; transform:translate(-50%,-50%); border:1px solid var(--ring); border-radius:50% }
-.ring.inner { width:191px; height:191px; border-style:dashed }
+.ring { width:174px; height:174px; position:absolute; left:var(--center); top:50%; transform:translate(-50%,-50%); border:1px solid var(--ring); border-radius:50% }
+.ring.inner { width:144px; height:144px; border-style:dashed }
 .ring:after,.ring:before { content:""; position:absolute; top:calc(50% - 2px); width:5px; height:5px; border-radius:50%; background:color-mix(in srgb,var(--accent) 67%,transparent) }
 .ring:before { left:-3px }
 .ring:after { right:-3px }
 .ring.inner:after,.ring.inner:before { display:none }
-.pet-hero { width:162px; height:175px; object-fit:contain; position:absolute; left:var(--center); top:48%; transform:translate(-50%,-50%); filter:drop-shadow(0 11px 14px #0d293f5e) }
+.pet-hero { width:144px; height:156px; object-fit:contain; position:absolute; left:var(--center); top:48%; transform:translate(-50%,-50%); filter:drop-shadow(0 11px 14px #0d293f5e) }
 .pet-shadow { width:110px; height:11px; border-radius:50%; position:absolute; left:var(--center); top:87%; transform:translateX(-50%); background:#0b1a2c76; filter:blur(6px) }
 .stage-tag { position:absolute; right:16px; bottom:14px; color:var(--soft); font:10px var(--mono); display:flex; align-items:center; gap:7px; letter-spacing:.06em }
 .stage-tag::before { content:""; width:15px; height:1px; background:var(--ring) }
@@ -262,7 +275,7 @@ textarea.field { height:112px; min-height:70px; padding:8px 10px; resize:vertica
   .window { height:calc(100vh - 24px) }
   .workspace { grid-template-columns:175px minmax(0,1fr) }
   #main { padding:21px 20px }
-  .hero-copy { padding-left:20px }
+  .hero { --hero-inset:20px }
   .table-target { max-width:165px }
 }
 @media (max-width:760px) {
@@ -278,10 +291,9 @@ textarea.field { height:112px; min-height:70px; padding:8px 10px; resize:vertica
   #main { padding:17px 12px }
   .page-head { align-items:flex-start; margin-bottom:15px }
   h1 { font-size:26px }
-  .command { min-width:36px; justify-content:center; padding:0; width:36px }
-  .command span,.command kbd { display:none }
+  .hero { --hero-inset:13px }
   .hero h2 { font-size:24px }
-  .hero-copy { width:63%; padding-left:13px }
+  .hero-copy { width:63% }
   .stage { left:55% }
   .pet-hero { width:112px; height:121px }
   .ring { width:144px; height:144px }
@@ -293,7 +305,7 @@ textarea.field { height:112px; min-height:70px; padding:8px 10px; resize:vertica
   .hero { min-height:222px }
   .hero-copy { width:69% }
   .hero-copy .actions .btn { min-height:30px; padding:0 6px; gap:3px; font-size:11px }
-  .hero-top { flex-wrap:wrap; gap:5px }
+  .hero-status { gap:5px }
   .pet-hero { width:75px; height:82px }
   .ring { width:100px; height:100px }
   .ring.inner { width:85px; height:85px }

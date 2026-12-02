@@ -167,14 +167,22 @@ function overview() {
     ["image","build-log.png","图片 · 14:26", "go:clipboard/image", ""]
   ].map(([glyph,name,meta,task,cls]) => `<div class="list-row">${box(glyph,glyph === "image" ? "blue" : "")}<div class="row-main"><b class="${cls}">${name}</b><small>${meta}</small></div>${square(task,task.startsWith("copy") ? "复制文本" : "查看图片",task.startsWith("copy") ? "copy" : "right")}</div>`).join("");
   const recentNotes = notes.slice(0,2).map(([title,folder,time],i) => `<div class="list-row">${box("note","gold")}<div class="row-main"><b>${esc(title)}</b><small>${esc(folder)} · ${time}</small></div>${square("note:open:"+i,"查看"+esc(title),"right")}</div>`).join("");
-  return header("overview",`<button type="button" class="command" data-action="commands" aria-label="查找功能">${icon("search")}<span>查找功能</span><kbd>Ctrl K</kbd></button>${square("toggle-theme","切换明暗主题",document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}`) +
-  `<section class="hero" aria-label="宠物与 Codex 状态">
-     <div class="hero-copy">
-       <div class="hero-top"><span>${shownPet === codexState ? "Codex 状态" : "宠物动作预览"}</span>${pill(label,shownPet)}</div>
-       <h2>${title}</h2><p>${body}</p>
-       <div class="actions">${shownPet === codexState && codexState !== "idle" ? action("go:settings","查看联动","settings","primary") : action("pet:play:waving","打个招呼","wave","primary")}${action("pet","宠物动作","play")}</div>
+  return `<h1 class="overview-heading">${pages.overview.name}</h1>
+   <section class="hero" aria-label="宠物与 Codex 状态">
+     <div class="hero-top">
+       <div class="hero-status"><span>${shownPet === codexState ? "Codex 状态" : "宠物动作预览"}</span>${pill(label,shownPet)}</div>
+       <div class="hero-tools">
+         <button type="button" class="command" data-action="commands" aria-label="查找功能" aria-keyshortcuts="Control+K" title="查找功能 (Ctrl+K)">${icon("search")}<span>查找功能</span><kbd>Ctrl K</kbd></button>
+         ${square("toggle-theme","切换明暗主题",document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}
+       </div>
      </div>
-     <div class="stage" aria-hidden="true"><i class="ring"></i><i class="ring inner"></i><i class="pet-shadow"></i><img class="pet-hero" src="${petImage(shownPet)}" alt=""><span class="stage-tag">${shownPet.toUpperCase()}</span></div>
+     <div class="hero-body">
+       <div class="hero-copy">
+         <h2>${title}</h2><p>${body}</p>
+         <div class="actions">${shownPet === codexState && codexState !== "idle" ? action("go:settings","查看联动","settings","primary") : action("pet:play:waving","打个招呼","wave","primary")}${action("pet","宠物动作","play")}</div>
+       </div>
+       <div class="stage" aria-hidden="true"><i class="ring"></i><i class="ring inner"></i><i class="pet-shadow"></i><img class="pet-hero" src="${petImage(shownPet)}" alt=""><span class="stage-tag">${shownPet.toUpperCase()}</span></div>
+     </div>
    </section>
    <section aria-labelledby="quick-heading"><header class="section-title"><h2 id="quick-heading">快捷工具</h2>${more("toolbox","打开工具箱")}</header>
    <div class="tile-grid">${tiles.map(([task,glyph,name,sub,style]) => `<button type="button" class="tile" data-action="${task}">${box(glyph,style)}${icon("arrow")}<strong>${name}</strong><small>${sub}</small></button>`).join("")}</div></section>
