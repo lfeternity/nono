@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>快速直达 · NoNo 交互设计稿</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --desktop: #0b1117;
+      --desk-glow: #193640;
+      --grid: #a0c6ce13;
+      --surface: #17232d;
+      --footer: #141e27;
+      --input: #0e1921;
+      --raised: #1e2d38;
+      --hover: #273b46;
+      --line: #2c3e49;
+      --control-line: #40535e;
+      --text: #eef4f7;
+      --muted: #b0c0cb;
+      --soft: #91a6b4;
+      --accent: #72e6db;
+      --accent-strong: #a2f5ec;
+      --on-accent: #102522;
+      --tint: #203d42;
+      --focus-line: #64c9c3;
+      --focus-ring: #72e6db24;
+      --error: #ffb1b7;
+      --error-tint: #3c2733;
+      --error-line: #80515e;
+      --shadow: 0 24px 70px #0008, 0 4px 14px #0006;
+      font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --desktop: #e5eef0;
+      --desk-glow: #c8e4e4;
+      --grid: #224b5414;
+      --surface: #fdfefe;
+      --footer: #f4f8f9;
+      --input: #f5fafa;
+      --raised: #edf4f6;
+      --hover: #e0eef0;
+      --line: #d5e2e6;
+      --control-line: #a0b6bf;
+      --text: #142732;
+      --muted: #405a66;
+      --soft: #4e6571;
+      --accent: #07675e;
+      --accent-strong: #06574f;
+      --on-accent: #fff;
+      --tint: #dcf1ee;
+      --focus-line: #15877c;
+      --focus-ring: #15877c25;
+      --error: #8e2240;
+      --error-tint: #fff0f2;
+      --error-line: #cb8090;
+      --shadow: 0 24px 68px #12333d2c, 0 4px 13px #12333d18;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background: var(--desktop);
+      font-size: 14px;
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 3px; }
+    button:disabled { cursor: default; }
+    h1, p { margin: 0; }
+    .scene {
+      min-height: 100vh;
+      min-height: 100svh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      background: radial-gradient(ellipse at 50% 36%, var(--desk-glow), transparent 68%),
+        var(--desktop);
+    }
+    .preview-header {
+      position: relative;
+      z-index: 2;
+      min-height: 78px;
+      padding: 18px clamp(16px, 4vw, 54px);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 1px solid var(--grid);
+    }
+    .preview-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      white-space: nowrap;
+    }
+    .preview-brand strong {
+      font-size: 22px;
+      line-height: 1;
+      letter-spacing: -.06em;
+    }
+    .preview-brand span {
+      padding-left: 13px;
+      border-left: 1px solid var(--control-line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .segments {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 11px;
+      border: 1px solid var(--line);
+      background: var(--footer);
+    }
+    .segments button {
+      min-height: 30px;
+      border: 1px solid transparent;
+      padding: 4px 11px;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .segments button:hover { color: var(--text); background: var(--hover); }
+    .segments button[aria-pressed="true"] {
+      color: var(--text);
+      background: var(--raised);
+      border-color: var(--line);
+      font-weight: 650;
+    }
+    .stage {
+      position: relative;
+      isolation: isolate;
+      display: grid;
+      justify-items: center;
+      align-content: start;
+      min-height: 430px;
+      padding: clamp(58px, 14vh, 116px) 16px 48px;
+    }
+    .stage::before {
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      background:
+        linear-gradient(to right, var(--grid) 1px, transparent 1px) center top / 40px 40px,
+        linear-gradient(to bottom, var(--grid) 1px, transparent 1px) center top / 40px 40px;
+      mask-image: radial-gradient(ellipse at center, #000, transparent 76%);
+      content: "";
+      pointer-events: none;
+    }
+    .launcher {
+      position: relative;
+      inset: auto;
+      width: min(100%, 560px);
+      max-width: none;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .launcher-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 18px 20px 16px;
+    }
+    .title-group { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .nono-mark {
+      flex: none;
+      width: 34px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+      border-radius: 10px;
+      background: var(--tint);
+    }
+    .nono-mark::before, .nono-mark::after {
+      width: 3px;
+      height: 10px;
+      border-radius: 1.5px;
+      background: var(--accent);
+      content: "";
+    }
+    h1 {
+      font-size: 19px;
+      font-weight: 650;
+      letter-spacing: .02em;
+    }
+    .close, .clear {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      color: var(--soft);
+      border: 0;
+      border-radius: 8px;
+      background: none;
+    }
+    .close:hover, .clear:hover { background: var(--hover); color: var(--text); }
+    .cross { position: relative; width: 14px; height: 14px; }
+    .cross::before, .cross::after {
+      position: absolute;
+      left: 6px;
+      top: 0;
+      width: 1.6px;
+      height: 14px;
+      border-radius: 2px;
+      background: currentColor;
+      content: "";
+      transform: rotate(45deg);
+    }
+    .cross::after { transform: rotate(-45deg); }
+    .launcher-body { padding: 0 20px 16px; }
+    .query-line {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 58px;
+      padding: 7px 7px 7px 16px;
+      border: 1px solid var(--control-line);
+      border-radius: 12px;
+      background: var(--input);
+    }
+    .query-line:focus-within {
+      border-color: var(--focus-line);
+      box-shadow: 0 0 0 3px var(--focus-ring);
+    }
+    .search {
+      position: relative;
+      flex: none;
+      width: 16px;
+      height: 16px;
+      margin-right: 3px;
+      border: 1.8px solid currentColor;
+      border-radius: 50%;
+      color: var(--accent);
+    }
+    .search::after {
+      position: absolute;
+      right: -4px;
+      bottom: -2px;
+      width: 6px;
+      height: 1.8px;
+      border-radius: 2px;
+      background: currentColor;
+      content: "";
+      transform: rotate(46deg);
+    }
+    #query {
+      flex: 1;
+      width: 100%;
+      min-width: 0;
+      border: 0;
+      padding: 0;
+      outline: 0;
+      line-height: 32px;
+      background: transparent;
+      color: var(--text);
+      caret-color: var(--accent);
+      font-size: 16px;
+      text-overflow: ellipsis;
+    }
+    #query::placeholder { color: var(--soft); opacity: 1; }
+    .launch {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 40px;
+      padding: 0 11px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      color: var(--on-accent);
+      background: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .launch:hover:not(:disabled) { background: var(--accent-strong); }
+    .launch:disabled {
+      color: var(--muted);
+      background: var(--raised);
+      border-color: var(--line);
+    }
+    kbd {
+      display: inline-grid;
+      place-items: center;
+      min-width: 24px;
+      height: 22px;
+      padding: 0 5px;
+      border: 1px solid var(--control-line);
+      border-radius: 5px;
+      color: var(--muted);
+      font: 11px / 1 "Cascadia Mono", Consolas, monospace;
+      white-space: nowrap;
+    }
+    .launch kbd {
+      color: inherit;
+      border-color: currentColor;
+      border-color: color-mix(in srgb, currentColor 33%, transparent);
+      background: color-mix(in srgb, currentColor 5%, transparent);
+      font: 16px / 1 "Segoe UI Symbol", sans-serif;
+    }
+    .context { margin-top: 14px; }
+    .target {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 50px;
+      padding: 7px 9px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--raised);
+    }
+    .target-icon {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      color: var(--accent);
+      background: var(--tint);
+      font: 16px / 1 "Segoe UI Symbol", sans-serif;
+    }
+    .target-text { flex: 1; min-width: 0; }
+    .target-name, .target-path {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .target-name { font-size: 13px; font-weight: 650; }
+    .target-path {
+      margin-top: 2px;
+      color: var(--muted);
+      font: 11px / 1.3 "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+    }
+    .target-tag {
+      flex: none;
+      padding: 3px 6px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      color: var(--soft);
+      background: var(--surface);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .feedback {
+      margin-top: 8px;
+      padding: 9px 11px;
+      border: 1px solid var(--error-line);
+      border-radius: 8px;
+      color: var(--error);
+      background: var(--error-tint);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .launcher-footer {
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 16px;
+      padding: 8px 20px;
+      border-top: 1px solid var(--line);
+      background: var(--footer);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .keyboard-hints { display: flex; align-items: center; gap: 13px; }
+    .keyboard-hints > span {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .closed {
+      width: min(100%, 560px);
+      display: grid;
+      justify-items: center;
+      gap: 14px;
+      padding: 48px 16px;
+    }
+    .closed p {
+      color: var(--muted);
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      text-align: center;
+    }
+    .preview-footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px 18px;
+      min-height: 76px;
+      padding: 13px clamp(16px, 4vw, 54px);
+      border-top: 1px solid var(--grid);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .preview-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .preview-hint { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    @media (max-width: 500px) {
+      .preview-header, .preview-footer { min-height: 65px; }
+      .stage { min-height: 355px; padding: 54px 12px 34px; }
+      .launcher-head { padding: 14px 14px 13px; }
+      .launcher-body { padding: 0 14px 13px; }
+      .launcher-footer { padding: 8px 14px; }
+      .query-line { gap: 8px; padding-left: 10px; }
+      #query { font-size: 14px; }
+      .launch { gap: 4px; padding: 0 8px; }
+      .clear { width: 24px; }
+      .segments button { padding-inline: 8px; }
+    }
+    @media (max-width: 375px) {
+      .launcher-footer { align-items: flex-start; flex-direction: column; }
+      .preview-controls { gap: 6px; }
+      .preview-footer .segments { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <main class="scene">
+    <header class="preview-header">
+      <div class="preview-brand"><strong>NoNo</strong><span>交互设计稿</span></div>
+      <div class="segments" role="group" aria-label="预览主题">
+        <button type="button" data-theme-choice="dark" aria-pressed="true">深色</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+      </div>
+    </header>
+
+    <section class="stage" aria-label="快速直达预览">
+      <dialog class="launcher" open aria-labelledby="launcher-title">
+        <header class="launcher-head">
+          <div class="title-group">
+            <span class="nono-mark" aria-hidden="true"></span>
+            <h1 id="launcher-title">快速直达</h1>
+          </div>
+          <button class="close" type="button" aria-label="关闭快速直达" title="关闭（Esc）">
+            <span class="cross" aria-hidden="true"></span>
+          </button>
+        </header>
+
+        <form class="launcher-body">
+          <div class="query-line">
+            <span class="search" aria-hidden="true"></span>
+            <input id="query" type="text" aria-label="输入关键词、网址、路径或命令"
+                   aria-describedby="match-hint" placeholder="输入关键词、网址、路径或命令"
+                   autocomplete="off" spellcheck="false" autofocus>
+            <button class="clear" type="button" aria-label="清空输入" title="清空输入" hidden>
+              <span class="cross" aria-hidden="true"></span>
+            </button>
+            <button class="launch" type="submit" aria-label="直达" disabled>
+              <kbd aria-hidden="true">↵</kbd>
+            </button>
+          </div>
+
+          <div class="context" hidden>
+            <div class="target" role="status" aria-atomic="true">
+              <span class="target-icon" aria-hidden="true">↗</span>
+              <div class="target-text">
+                <strong class="target-name"></strong>
+                <span class="target-path"></span>
+              </div>
+              <span class="target-tag"></span>
+            </div>
+            <p class="feedback" role="alert" hidden></p>
+          </div>
+        </form>
+
+        <footer class="launcher-footer">
+          <p id="match-hint">优先匹配已保存的关键词</p>
+          <div class="keyboard-hints" aria-label="快捷键">
+            <span><kbd>Enter</kbd>直达</span>
+            <span><kbd>Esc</kbd>关闭</span>
+          </div>
+        </footer>
+      </dialog>
+
+      <div class="closed" hidden>
+        <p role="status"></p>
+        <button class="launch reopen" type="button">打开快速直达</button>
+      </div>
+    </section>
+
+    <footer class="preview-footer">
+      <div class="preview-controls">
+        <span>预览状态</span>
+        <div class="segments" role="group" aria-label="预览状态">
+          <button type="button" data-state-choice="empty" aria-pressed="true">初始</button>
+          <button type="button" data-state-choice="matched" aria-pressed="false">关键词匹配</button>
+          <button type="button" data-state-choice="direct" aria-pressed="false">直接打开</button>
+          <button type="button" data-state-choice="error" aria-pressed="false">启动失败</button>
+        </div>
+      </div>
+      <div class="preview-hint"><kbd>Ctrl + Alt + O</kbd><span>唤出弹窗 · 示例数据</span></div>
+    </footer>
+  </main>
+
+  <script>
+    const root = document.documentElement;
+    const stage = document.querySelector(".stage");
+    const launcher = document.querySelector(".launcher");
+    const query = document.querySelector("#query");
+    const form = document.querySelector(".launcher-body");
+    const launch = form.querySelector(".launch");
+    const clear = form.querySelector(".clear");
+    const context = form.querySelector(".context");
+    const target = form.querySelector(".target");
+    const targetIcon = target.querySelector(".target-icon");
+    const targetName = target.querySelector(".target-name");
+    const targetPath = target.querySelector(".target-path");
+    const targetTag = target.querySelector(".target-tag");
+    const feedback = form.querySelector(".feedback");
+    const matchHint = document.querySelector("#match-hint");
+    const closed = document.querySelector(".closed");
+    const reopen = closed.querySelector("button");
+    const themeButtons = [...document.querySelectorAll("[data-theme-choice]")];
+    const stateButtons = [...document.querySelectorAll("[data-state-choice]")];
+
+    // Mock data for the two stores. Each store resolves exact matches before prefixes.
+    const links = [
+      { keyword: "项目文档", destination: "https://docs.example.com/nono", type: "已保存网址", icon: "↗" }
+    ];
+    const apps = [
+      { keyword: "工作目录", destination: "D:\\Projects", type: "已保存应用", icon: "›" },
+      { keyword: "记事本", destination: "notepad", type: "已保存应用", icon: "›" }
+    ];
+    const demoStates = {
+      empty: "",
+      matched: "项目文档",
+      direct: "example.com",
+      error: "D:\\Projects\\missing"
+    };
+    let composing = false;
+
+    function lookup(entries, term) {
+      const normalized = term.toLocaleLowerCase();
+      return entries.find(entry => entry.keyword.toLocaleLowerCase() === normalized) ??
+        entries.find(entry => entry.keyword.toLocaleLowerCase().startsWith(normalized));
+    }
+
+    function resolve(term) {
+      const saved = lookup(links, term) ?? lookup(apps, term);
+      if (saved) {
+        return { ...saved, name: saved.keyword, saved: true };
+      }
+      if (/^(?:[a-z]:|\\\\|%[^%]+%[\\/]|\.{1,2}[\\/])/i.test(term)) {
+        return { name: "打开路径", destination: term, type: "路径", icon: "›" };
+      }
+      if (/^[a-z][\w+.-]+:/i.test(term)) {
+        return { name: "打开链接", destination: term, type: "链接", icon: "↗" };
+      }
+      if (/^(?=.{1,253}$)(?:localhost|[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?::\d+)?(?:[/?#]\S*)?$/i.test(term) &&
+          !/\.(?:exe|cmd|bat|lnk|ps1)$/i.test(term)) {
+        return { name: "打开网址", destination: "https://" + term, type: "网址", icon: "↗" };
+      }
+      return { name: "运行命令", destination: term, type: "命令", icon: "›_" };
+    }
+
+    function markPreset(active) {
+      for (const button of stateButtons) {
+        button.setAttribute("aria-pressed", String(button.dataset.stateChoice === active));
+      }
+    }
+
+    function render() {
+      const term = query.value.trim();
+      const result = term ? resolve(term) : null;
+      clear.hidden = query.value === "";
+      launch.disabled = !result;
+      context.hidden = !result;
+      feedback.hidden = true;
+      feedback.textContent = "";
+      matchHint.textContent = result
+        ? (result.saved ? "已匹配保存的关键词" : "将直接打开输入的目标")
+        : "优先匹配已保存的关键词";
+      if (result) {
+        targetIcon.textContent = result.icon;
+        targetName.textContent = result.name;
+        targetPath.textContent = result.destination;
+        targetPath.title = result.destination;
+        targetTag.textContent = result.type;
+      }
+    }
+
+    function showLauncher(selectAll = false) {
+      if (!launcher.open) launcher.show();
+      closed.hidden = true;
+      query.focus();
+      if (selectAll) query.select();
+    }
+
+    function closeLauncher(message = "弹窗已关闭") {
+      composing = false;
+      launcher.close();
+      closed.querySelector("p").textContent = message;
+      closed.hidden = false;
+      reopen.focus();
+    }
+
+    function showError() {
+      feedback.hidden = false;
+      feedback.textContent = "无法打开该路径，请检查路径后重试。";
+      query.focus();
+    }
+
+    function usePreset(state) {
+      query.value = demoStates[state];
+      showLauncher();
+      render();
+      if (state === "error") showError();
+      markPreset(state);
+    }
+
+    query.addEventListener("input", () => {
+      render();
+      markPreset(query.value ? null : "empty");
+    });
+    query.addEventListener("compositionstart", () => { composing = true; });
+    query.addEventListener("compositionend", () => {
+      composing = false;
+      render();
+    });
+
+    clear.addEventListener("click", () => {
+      query.value = "";
+      render();
+      markPreset("empty");
+      query.focus();
+    });
+
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const term = query.value.trim();
+      if (!term || composing) return;
+      const result = resolve(term);
+      if (result.destination === demoStates.error) {
+        showError();
+        markPreset("error");
+        return;
+      }
+      closeLauncher("已模拟打开 " + result.destination);
+    });
+
+    for (const button of stateButtons) {
+      button.addEventListener("click", () => usePreset(button.dataset.stateChoice));
+    }
+    for (const button of themeButtons) {
+      button.addEventListener("click", () => {
+        root.dataset.theme = button.dataset.themeChoice;
+        for (const choice of themeButtons) {
+          choice.setAttribute("aria-pressed", String(choice === button));
+        }
+      });
+    }
+
+    launcher.querySelector(".close").addEventListener("click", () => closeLauncher());
+    reopen.addEventListener("click", () => showLauncher(true));
+    stage.addEventListener("click", event => {
+      if (event.target === stage && launcher.open) closeLauncher();
+    });
+    document.addEventListener("keydown", event => {
+      if (event.isComposing || composing || event.keyCode === 229) return;
+      if (event.key === "Escape" && launcher.open) {
+        event.preventDefault();
+        closeLauncher();
+      }
+      if (event.code === "KeyO" && event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey) {
+        event.preventDefault();
+        showLauncher(true);
+      }
+    });
+
+    render();
+    query.focus();
+  </script>
+</body>
+</html>
