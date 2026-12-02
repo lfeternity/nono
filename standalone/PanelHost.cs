@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace NoNoStandalone
 {
-    internal sealed class PanelHost : Form
+    internal sealed partial class PanelHost : Form
     {
         private const string Origin = "https://nono-panel.invalid";
         private static readonly string[] StateIds = PetAtlas.States.Select(state => state.Id).ToArray();
@@ -46,7 +46,9 @@ namespace NoNoStandalone
         public PanelHost(Action<string, bool> play, Func<CodexActivitySnapshot> status,
             Func<CodexActivitySnapshot> forceStatus, Func<bool> follow, Action<bool> setFollow,
             Func<PetAppearance> petAppearance, Action<string> setPetAppearance, Func<Task> translate,
-            bool preview = false, string browserData = null)
+            bool preview = false, string browserData = null,
+            Func<VoiceAssistantController> voiceService = null, Func<DesktopAgentCoordinator> computerService = null,
+            Action voiceSaved = null, Action computerSaved = null)
         {
             this.play = play;
             this.status = status;
@@ -56,6 +58,10 @@ namespace NoNoStandalone
             this.petAppearance = petAppearance;
             this.setPetAppearance = setPetAppearance;
             this.translate = translate;
+            this.voiceService = voiceService;
+            this.computerService = computerService;
+            this.voiceSaved = voiceSaved;
+            this.computerSaved = computerSaved;
             this.preview = preview;
             this.browserData = browserData ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NoNo", "PanelWebView");
@@ -270,7 +276,8 @@ namespace NoNoStandalone
                         notes = ReadNotes(),
                         clips = ReadClipboard(),
                         keys = ReadHotkeys(),
-                        translation = ReadTranslation()
+                        translation = ReadTranslation(),
+                        assistant = TakeAssistantTarget()
                     };
                 case "window":
                     switch (Value(request, "action"))
@@ -338,6 +345,8 @@ namespace NoNoStandalone
                     return ChangeHotkeys(request);
                 case "translation-config":
                     return ChangeTranslation(request);
+                case "assistant-settings":
+                    return await HandleAssistantSettings(request);
                 case "translate":
                     if (translate != null) await translate();
                     return null;

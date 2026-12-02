@@ -495,14 +495,17 @@ namespace NoNoStandalone
             }
 
             bool wasEnabled = settings.Enabled;
-            newSettings.Enabled = wasEnabled;
-            settings = newSettings.Clone();
-            VoiceSettingsStore.Save(settings);
+            VoiceSettingsStore.Save(newSettings);
             settings = VoiceSettingsStore.Load();
-            settings.Enabled = wasEnabled;
-            if (wasEnabled)
+            if (settings.Enabled)
             {
-                Restart();
+                if (wasEnabled) Restart();
+                else Start();
+            }
+            else if (wasEnabled)
+            {
+                StopProcess();
+                SetLocalStatus("已关闭", "stopped", "语音助手已关闭", false);
             }
         }
 

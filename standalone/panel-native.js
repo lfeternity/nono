@@ -38,13 +38,168 @@ webView.addEventListener("message",event => {
     if (error) task.reject(new Error(error));
     else task.resolve(result);
   }
+  if (evt === "assistant-route") openAssistantCard(event.data.target);
+  if (evt === "assistant-status") updateAssistantStatus(event.data);
   if (evt === "codex") updateCodex(state);
   if (evt === "clipboard") refreshClips();
   if (evt === "appearance") {
     window.nonoLive.systemDark = dark;
-    if (theme === "system") { applyTheme(); render(true); }
+    if (theme === "system") { applyTheme(); if (!isAssistantPage()) render(true); }
   }
   if (evt === "window") document.body.classList.toggle("max-window",maximized);
+});
+
+
+let assistantSettings = null;
+let assistantLoadError = "";
+let assistantTarget = null;
+let assistantVisit = 0;
+let onAssistantPage = false;
+
+function isAssistantPage() {
+  const {page,sub} = route();
+  return page === "settings" && sub === "assistants";
+}
+
+function focusAssistantCard() {
+  if (!assistantTarget) return;
+  const card = document.getElementById("assistant-"+assistantTarget);
+  if (!card) return;
+  assistantTarget = null;
+  card.focus({preventScroll:true});
+  card.scrollIntoView({block:"nearest"});
+}
+
+function openAssistantCard(target) {
+  if (target !== "voice" && target !== "computer") return;
+  assistantTarget = target;
+  if (isAssistantPage()) focusAssistantCard();
+  else go("settings/assistants");
+}
+
+async function updateAssistantPage() {
+  if (isAssistantPage() === onAssistantPage) return;
+  onAssistantPage = isAssistantPage();
+  const visit = ++assistantVisit;
+  assistantSettings = null;
+  assistantLoadError = "";
+  if (!onAssistantPage) {
+    await request("assistant-settings",{action:"computer-discard"});
+    return;
+  }
+  try {
+    const data = await request("assistant-settings",{action:"read"});
+    if (visit !== assistantVisit) return;
+    assistantSettings = data;
+  } catch (error) {
+    if (visit !== assistantVisit) return;
+    assistantLoadError = error.message;
+  }
+  if (isAssistantPage()) {
+    render(true);
+    focusAssistantCard();
+  }
+}
+
+function updateAssistantStatus(message) {
+  if (!assistantSettings || !isAssistantPage()) return;
+  for (const kind of ["voice","computer"]) {
+    const data = assistantSettings[kind];
+    data.status = message[kind+"Status"];
+    data.enabled = message[kind+"Enabled"];
+    const form = main.querySelector(`[data-assistant="${kind}"]`);
+    if (!form) continue;
+    const enabled = form.elements.enabled;
+    const dirty = enabled.checked !== enabled.defaultChecked;
+    const checked = enabled.checked;
+    enabled.defaultChecked = data.enabled;
+    enabled.checked = dirty ? checked : data.enabled;
+    form.querySelector("[data-assistant-status]").textContent = (kind === "voice" ? "语音状态：" : "当前状态：")+data.status;
+  }
+}
+
+function assistantPayload(form) {
+  return Object.fromEntries([...form.querySelectorAll("[name]")].map(field =>
+    [field.name,field.type === "checkbox" ? field.checked : field.value]));
+}
+
+function replaceAssistantCard(form, editing = false) {
+  const kind = form.dataset.assistant;
+  const card = form.closest(".card");
+  const expanded = form.querySelector("details").open;
+  const scroll = main.scrollTop;
+  card.outerHTML = assistantCard(kind,editing);
+  const replacement = document.getElementById("assistant-"+kind);
+  replacement.querySelector("details").open = expanded;
+  main.scrollTop = scroll;
+  const target = replacement.querySelector(editing ? '[name="enabled"]' : "[data-assistant-edit]");
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"nearest"});
+}
+
+async function assistantAction(form,action,slot) {
+  if (form.dataset.busy) return;
+  const kind = form.dataset.assistant;
+  const config = assistantSettings;
+  const visit = assistantVisit;
+  const feedback = form.querySelector(".assistant-feedback");
+  const buttons = [...form.querySelectorAll("button")];
+  form.dataset.busy = "true";
+  buttons.forEach(button => button.disabled = true);
+  feedback.textContent = action === "test" ? "正在连接…" : "";
+  try {
+    const result = await request("assistant-settings",{action:kind+"-"+action,slot,...assistantPayload(form)});
+    if (!form.isConnected || assistantVisit !== visit) return;
+    if (action === "test") {
+      feedback.textContent = "连接和模型响应正常";
+    } else if (action === "key") {
+      if (!result.changed) return;
+      const button = form.querySelector(`[data-key-slot="${slot}"]`);
+      button.textContent = result.configured ? "更换密钥" : "填写密钥";
+      form.querySelector(`[data-key-state="${slot}"]`).textContent = result.configured ? "待保存" : "待清除";
+    } else {
+      if (result) config[kind] = result;
+      replaceAssistantCard(form);
+      if (action === "save") showToast("已保存"+(kind === "voice" ? "语音助手" : "电脑助手")+"设置");
+    }
+  } catch(error) {
+    feedback.textContent = error.message;
+  } finally {
+    delete form.dataset.busy;
+    buttons.forEach(button => button.disabled = false);
+  }
+}
+
+main.addEventListener("submit",event => {
+  const form = event.target;
+  if (!form.matches("[data-assistant]")) return;
+  event.preventDefault();
+  if (form.hasAttribute("data-editing")) assistantAction(form,"save");
+});
+
+main.addEventListener("invalid",event => {
+  const details = event.target.closest(".assistant-advanced");
+  if (details) details.open = true;
+},true);
+
+main.addEventListener("click",event => {
+  const button = event.target.closest("[data-assistant-edit],[data-assistant-cancel],[data-assistant-test],[data-key-slot]");
+  if (!button) return;
+  const form = button.closest("[data-assistant]");
+  if (button.hasAttribute("data-assistant-edit")) {
+    replaceAssistantCard(form,true);
+  } else if (button.hasAttribute("data-assistant-cancel")) {
+    if (form.dataset.assistant === "computer") assistantAction(form,"discard");
+    else replaceAssistantCard(form);
+  } else if (button.hasAttribute("data-assistant-test")) {
+    assistantAction(form,"test");
+  } else {
+    assistantAction(form,"key",button.dataset.keySlot);
+  }
+});
+
+window.addEventListener("hashchange",() => {
+  updateAssistantPage().catch(report);
 });
 
 function updateCodex(value) {
@@ -183,6 +338,8 @@ function takeClipIndex() {
 }
 
 window.nonoLive = {
+  assistantConfig: kind => assistantSettings?.[kind],
+  assistantError: () => assistantLoadError,
   async changeNotes(action,payload) {
     const value = await request("notes",{action,...payload});
     loadNotes(value);
@@ -201,7 +358,11 @@ async function runNativeAction(name) {
   const {page,sub} = route();
   if (group === "window") return request("window",{action:verb});
   if (name === "toggle-theme" || group === "theme") {
-    sampleDispatch(name);
+    if (isAssistantPage()) {
+      theme = group === "theme" ? verb : document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme();
+      renderFrame(page);
+    } else sampleDispatch(name);
     return saveTheme();
   }
   if (group === "skin") {
@@ -342,7 +503,9 @@ request("init").then(state => {
   translation = state.translation;
   applyTheme();
   main.hidden = false;
+  if (state.assistant) openAssistantCard(state.assistant);
   render();
+  updateAssistantPage().catch(report);
   refreshMetrics();
 }).catch(error => {
   entries.links = [];

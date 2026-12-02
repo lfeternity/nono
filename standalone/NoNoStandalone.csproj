@@ -22,6 +22,7 @@
     <Compile Include="AssemblyInfo.cs" />
     <Compile Include="NoNoStandalone.cs" />
     <Compile Include="PanelHost.cs" />
+    <Compile Include="PanelAssistantSettings.cs" />
     <EmbeddedResource Include="..\设计稿\诺诺面板.html" LogicalName="panel.index.html" />
     <EmbeddedResource Include="..\设计稿\assets\panel.css" LogicalName="panel.assets.panel.css" />
     <EmbeddedResource Include="..\设计稿\assets\panel.js" LogicalName="panel.assets.panel.js" />

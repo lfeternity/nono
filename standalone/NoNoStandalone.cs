@@ -843,7 +843,7 @@ namespace NoNoStandalone
         private readonly ContextMenuStrip trayMenu;
         private readonly Icon appIcon;
         private readonly NotifyIcon trayIcon;
-        private Form panelForm;
+        private PanelHost panelForm;
         private QuickLauncherForm launcherForm;
         private readonly CodexActivityMonitor codexMonitor;
         private ToolStripMenuItem topMostMenuItem;
@@ -1246,7 +1246,7 @@ namespace NoNoStandalone
             voiceMenu.DropDownItems.Add(restartVoice);
             voiceMenu.DropDownItems.Add(new ToolStripSeparator());
             ToolStripMenuItem voiceSettings = StyledMenuItem("设置");
-            voiceSettings.Click += delegate { ShowVoiceSettings(); };
+            voiceSettings.Click += delegate { ShowPanel("voice"); };
             voiceMenu.DropDownItems.Add(voiceSettings);
             ToolStripMenuItem microphonePrivacy = StyledMenuItem("Windows 麦克风隐私设置");
             microphonePrivacy.Click += delegate { OpenMicrophonePrivacySettings(); };
@@ -1281,7 +1281,7 @@ namespace NoNoStandalone
             desktopAgentMenu.DropDownItems.Add(desktopAgentStopMenuItem);
             desktopAgentMenu.DropDownItems.Add(new ToolStripSeparator());
             ToolStripMenuItem desktopAgentSettings = StyledMenuItem("设置");
-            desktopAgentSettings.Click += delegate { ShowDesktopAgentSettings(); };
+            desktopAgentSettings.Click += delegate { ShowPanel("computer"); };
             desktopAgentMenu.DropDownItems.Add(desktopAgentSettings);
             desktopAgentMenu.DropDownItems.Add(new ToolStripSeparator());
             desktopAgentStateMenuItem = StyledMenuItem("当前: 已关闭");
@@ -1375,7 +1375,7 @@ namespace NoNoStandalone
             return item;
         }
 
-        private void ShowPanel()
+        private void ShowPanel(string assistant = null)
         {
             if (panelForm == null || panelForm.IsDisposed)
             {
@@ -1387,7 +1387,9 @@ namespace NoNoStandalone
                     enabled => SetCodexFollow(enabled, true),
                     () => petAppearance,
                     appearanceId => SetPetAppearance(PetAppearanceStore.Find(appearanceId), true),
-                    ToggleScreenTranslationAsync);
+                    ToggleScreenTranslationAsync,
+                    voiceService: () => voiceAssistant, computerService: () => desktopAgent,
+                    voiceSaved: VoiceSettingsChanged, computerSaved: ComputerSettingsChanged);
                 panelForm.FormClosed += delegate { panelForm = null; };
             }
 
@@ -1406,6 +1408,7 @@ namespace NoNoStandalone
             panelForm.TopMost = false;
             KeepFormInsideWorkingArea(panelForm, 12);
             panelForm.Activate();
+            if (assistant != null) panelForm.OpenAssistantSettings(assistant);
             Play("review", true);
         }
 
@@ -1738,19 +1741,10 @@ namespace NoNoStandalone
             UpdateVoiceMenuChecks();
         }
 
-        private void ShowVoiceSettings()
+        private void VoiceSettingsChanged()
         {
-            if (voiceAssistant == null)
-            {
-                return;
-            }
-
-            VoiceAssistantSettings updated;
-            if (VoiceSettingsDialog.Edit(this, voiceAssistant.Settings, out updated))
-            {
-                voiceAssistant.ApplySettings(updated);
-                UpdateVoiceMenuChecks();
-            }
+            UpdateVoiceMenuChecks();
+            if (!voiceAssistant.IsEnabled) ResumeAnimationAfterVoice();
         }
 
         private void ToggleDesktopAgent(object sender, EventArgs e)
@@ -1763,30 +1757,13 @@ namespace NoNoStandalone
             DesktopAgentSettings updated = desktopAgent.Settings;
             updated.Enabled = !updated.Enabled;
             desktopAgent.ApplySettings(updated, desktopAgent.Secrets);
-            RestartVoiceForAgentRouting();
-            UpdateDesktopAgentMenuChecks();
+            ComputerSettingsChanged();
         }
 
-        private void ShowDesktopAgentSettings()
+        private void ComputerSettingsChanged()
         {
-            if (desktopAgent == null)
-            {
-                return;
-            }
-
-            DesktopAgentSettings updated;
-            DesktopAgentSecrets updatedSecrets;
-            if (DesktopAgentSettingsDialog.Edit(
-                this,
-                desktopAgent.Settings,
-                desktopAgent.Secrets,
-                out updated,
-                out updatedSecrets))
-            {
-                desktopAgent.ApplySettings(updated, updatedSecrets);
-                RestartVoiceForAgentRouting();
-                UpdateDesktopAgentMenuChecks();
-            }
+            RestartVoiceForAgentRouting();
+            UpdateDesktopAgentMenuChecks();
         }
 
         private async System.Threading.Tasks.Task ToggleScreenTranslationAsync()
@@ -1900,10 +1877,11 @@ namespace NoNoStandalone
 
             if (!desktopAgent.IsEnabled || String.IsNullOrWhiteSpace(desktopAgent.Secrets.PrimaryApiKey))
             {
-                ShowDesktopAgentSettings();
+                ShowPanel("computer");
+                return false;
             }
 
-            return desktopAgent.IsEnabled && !String.IsNullOrWhiteSpace(desktopAgent.Secrets.PrimaryApiKey);
+            return true;
         }
 
         private bool EnsureComputerAgentReady()
@@ -1963,6 +1941,7 @@ namespace NoNoStandalone
                 string status = desktopAgent == null ? (enabled ? "就绪" : "已关闭") : desktopAgent.StatusText;
                 desktopAgentStateMenuItem.Text = "当前: " + status;
             }
+            if (panelForm != null) panelForm.NotifyAssistantStatus();
         }
 
         private void OnDesktopAgentEvent(object sender, DesktopAgentEventArgs e)
@@ -2053,6 +2032,7 @@ namespace NoNoStandalone
                 string status = voiceAssistant == null ? (enabled ? "等待启动" : "已关闭") : voiceAssistant.StatusText;
                 voiceStateMenuItem.Text = "当前: " + status;
             }
+            if (panelForm != null) panelForm.NotifyAssistantStatus();
         }
 
         private void OnVoiceAssistantEvent(object sender, VoiceAssistantEventArgs e)

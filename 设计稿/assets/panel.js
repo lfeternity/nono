@@ -53,7 +53,7 @@ const pages = {
   clipboard: {name:"剪贴板", icon:"clip", intro:"浏览本次开机期间复制的文本和图片，图片可在本机识别。"},
   notes: {name:"便签", icon:"note", intro:"按目录整理草稿、待办和工作记录。"},
   appearance: {name:"外观", icon:"palette", intro:"切换面板配色，立即预览应用效果。"},
-  settings: {name:"设置", icon:"settings", intro:"管理宠物动作、Codex 联动、区域翻译和全局快捷键。"},
+  settings: {name:"设置", icon:"settings", intro:"管理助手、宠物动作、Codex 联动和全局快捷键。"},
 };
 
 const petStates = {
@@ -257,7 +257,8 @@ function clipboard(sub) {
         ${ocrContent[ocrState]}
         <div class="actions"><button type="button" class="btn primary" data-action="copy:image:${window.nonoLive ? activeClip : 0}" ${ocrState !== "success" ? "disabled" : ""}>${icon("copy")}复制识别文本</button><button type="button" class="btn" data-action="ocr:retry" ${ocrState === "loading" ? "disabled" : ""}>${icon("refresh")}重新识别</button>${action("preview:save","保存图片","image","flat")}</div>`}
     </div></section>`;
-  return header("clipboard",tool) + `<div class="stack">${banner}${isEmpty ?
+  return header("clipboard") + `<div class="stack">
+    <div class="clipboard-toolbar">${banner}${tool}</div>${isEmpty ?
     `<section class="card">${empty(kind === "image" ? "image" : "clip","暂无"+(kind === "image" ? "图片" : "文本")+"记录",kind === "image" ? "复制一张图片后，可在此查看并识别文字。" : "复制一段文本后，记录会显示在这里。")}</section>` :
     `<div class="clip-split">${list}${detail}</div>`}</div>`;
 }
@@ -333,9 +334,81 @@ const settingRow = (title, detail, control) => `<div class="setting-row"><div><s
 const toggle = (id,label) => `<button type="button" class="switch" role="switch" aria-label="${label}" aria-checked="${preferences[id]}" data-action="pref:${id}"></button>`;
 const petChoices = () => `<div class="pet-options">${Object.keys(petStates).map(id => `<button type="button" class="pet-choice" data-action="pet:play:${id}" aria-pressed="${shownPet === id}"><img src="${petImage(id)}" alt=""><span>${petStates[id][0]}</span></button>`).join("")}</div>`;
 
+
+function assistantField(label,name,value,options = {}) {
+  const {type = "text",min,max,placeholder = "",disabled = false} = options;
+  const limits = min === undefined ? "" : `min="${min}" max="${max}" required`;
+  return `<label class="form-label">${label}<input name="${name}" class="field" type="${type}" value="${esc(value ?? "")}" placeholder="${esc(placeholder)}" ${limits}${disabled ? " disabled" : ""}></label>`;
+}
+
+function assistantCheck(label,name,checked,disabled) {
+  return `<label class="assistant-check"><input type="checkbox" name="${name}" ${checked ? "checked" : ""}${disabled ? " disabled" : ""}>${label}</label>`;
+}
+
+function assistantSelect(label,name,options,selected,disabled) {
+  return `<label class="form-label">${label}<select name="${name}" class="field"${disabled ? " disabled" : ""}>${options.map(([id,text]) =>
+    `<option value="${id}" ${id === selected ? "selected" : ""}>${esc(text)}</option>`).join("")}</select></label>`;
+}
+
+function assistantCredential(slot,label,configured,editing) {
+  return `<div class="assistant-key"><span data-key-state="${slot}">${configured ? "已配置" : "未配置"}</span>
+    ${editing ? `<button class="btn" type="button" data-key-slot="${slot}" aria-label="${label} API 密钥">${configured ? "更换密钥" : "填写密钥"}</button>` : ""}</div>`;
+}
+
+function assistantCard(kind, editing = false) {
+  const isVoice = kind === "voice";
+  const title = isVoice ? "语音助手" : "电脑助手";
+  const data = window.nonoLive?.assistantConfig(kind);
+  if (!data) {
+    const message = window.nonoLive?.assistantError() || (window.nonoLive ? "正在读取设置…" : "在 NoNo 应用中打开以编辑助手设置。");
+    return `<section class="card">${section(title,"settings")}<p class="pad muted">${esc(message)}</p></section>`;
+  }
+  const field = (label,name,value,options) => assistantField(label,name,value,{...options,disabled:!editing});
+  const check = (label,name,checked) => assistantCheck(label,name,checked,!editing);
+  const select = (label,name,options,value) => assistantSelect(label,name,options,value,!editing);
+  const voiceFields = () => `
+    ${select("朗读音色","ttsVoice",data.voices.map(option => [option.id,option.label]),data.ttsVoice)}
+    ${field("朗读速度（−10 至 10）","ttsRate",data.ttsRate,{type:"number",min:-10,max:10})}
+    ${field("连续追问（秒）","followUpSeconds",data.followUpSeconds,{type:"number",min:5,max:120})}
+    <details class="assistant-advanced"><summary>高级设置</summary><div>
+      ${field("Python 路径","pythonPath",data.pythonPath,{placeholder:"留空自动查找"})}
+      ${field("Ollama API 地址","ollamaUrl",data.ollamaUrl)}
+      ${field("Ollama 对话模型","chatModel",data.chatModel)}
+      ${field("字幕最短显示（秒）","captionSeconds",data.captionSeconds,{type:"number",min:3,max:60})}
+      ${check("语音指令联动","commandRoutingEnabled",data.commandRoutingEnabled)}
+      ${check("执行前显示识别到的指令","commandCaptionEnabled",data.commandCaptionEnabled)}
+    </div></details>`;
+  const computerFields = () => `
+    ${select("权限模式","mode",[[0,"仅按需查看"],[1,"查看并建议操作"],[2,"经确认后执行"]],data.mode)}
+    ${field("主模型 API 地址","primaryBaseUrl",data.primaryBaseUrl)}
+    ${field("主模型名称","primaryModel",data.primaryModel)}
+    ${assistantCredential("primary","主模型",data.primaryConfigured,editing)}
+    <div><button class="btn" type="button" data-assistant-test>测试连接</button></div>
+    <details class="assistant-advanced"><summary>高级设置</summary><div>
+      ${check("主模型失败时启用回退模型","fallbackEnabled",data.fallbackEnabled)}
+      ${field("回退模型 API 地址","fallbackBaseUrl",data.fallbackBaseUrl)}
+      ${field("回退模型名称","fallbackModel",data.fallbackModel)}
+      ${assistantCredential("fallback","回退模型",data.fallbackConfigured,editing)}
+      ${check("低风险操作也需确认","confirmLowRiskActions",data.confirmLowRiskActions)}
+      ${field("单次最多步骤","maxSteps",data.maxSteps,{type:"number",min:1,max:30})}
+    </div></details>`;
+  return `<section class="card" id="assistant-${kind}" tabindex="-1">${section(title,"settings")}
+    <form class="assistant-form pad" data-assistant="${kind}" aria-label="${title}"${editing ? " data-editing" : ""}>
+      <div class="assistant-status">${check("启用"+title,"enabled",data.enabled)}
+        <span class="muted" data-assistant-status>${isVoice ? "语音状态：" : "当前状态："}${esc(data.status)}</span></div>
+      <small class="muted">${isVoice ? "本地模式的音频在内存中处理。唤醒词：诺诺、nono。" : "屏幕查看使用所配置的模型服务。"}</small>
+      ${isVoice ? voiceFields() : computerFields()}
+      <div class="actions">
+        ${editing ? `<button class="btn" type="button" data-assistant-cancel>取消</button>
+          <button class="btn primary" type="submit">保存</button>` : `<button class="btn" type="button" data-assistant-edit>编辑</button>`}
+      </div>
+      <p class="assistant-feedback" role="status"></p>
+    </form></section>`;
+}
+
 function settings(sub) {
   const groups = [
-    ["general","常规与联动"],["pet","宠物动作"],["shortcuts","快捷键"],
+    ["general","常规与联动"],["pet","宠物动作"],["shortcuts","快捷键"],["assistants","助手"],
   ];
   const active = groups.some(([id]) => sub === id) ? sub : "general";
   const tabs = `<div class="tabs" role="group" aria-label="设置分类">${groups.map(([id,label]) => `<button type="button" data-action="go:settings/${id}" aria-pressed="${active === id}">${label}</button>`).join("")}</div>`;
@@ -356,7 +429,10 @@ function settings(sub) {
     ["hot-review","检查状态","Ctrl + Alt + V"],["hot-failed","失败状态","Ctrl + Alt + F"],
   ];
   const keys = `<section class="card">${section("全局快捷键","key",action("keys:reset","恢复默认","refresh","flat"))}${shortcuts.map(([id,label,key]) => settingRow(label,"",`<div class="actions"><kbd>${esc(customKeys[id] || key)}</kbd>${toggle(id,label)}<button class="square" type="button" data-action="keys:edit:${id}" data-key-label="${label}" data-key-gesture="${key}" aria-label="编辑${label}快捷键">${icon("edit")}</button></div>`)).join("")}</section>`;
-  return header("settings") + `<div class="stack">${tabs}${{general,pet:pets,shortcuts:keys}[active]}</div>`;
+  const body = active === "assistants"
+    ? `<div class="settings-grid assistant-grid">${assistantCard("voice")}${assistantCard("computer")}</div>`
+    : {general,pet:pets,shortcuts:keys}[active];
+  return header("settings") + `<div class="stack">${tabs}${body}</div>`;
 }
 
 
