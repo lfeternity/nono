@@ -172,7 +172,7 @@ function overview() {
      <div class="hero-top">
        <div class="hero-status"><span>${shownPet === codexState ? "Codex 状态" : "宠物动作预览"}</span>${pill(label,shownPet)}</div>
        <div class="hero-tools">
-         <button type="button" class="command" data-action="commands" aria-label="查找功能" aria-keyshortcuts="Control+K" title="查找功能 (Ctrl+K)">${icon("search")}<span>查找功能</span><kbd>Ctrl K</kbd></button>
+         <button type="button" class="command square" data-action="commands" aria-label="查找功能" aria-keyshortcuts="Control+K">${icon("search")}<kbd class="command-shortcut" aria-hidden="true">Ctrl+K</kbd></button>
          ${square("toggle-theme","切换明暗主题",document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}
        </div>
      </div>

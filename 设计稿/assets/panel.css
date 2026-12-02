@@ -70,35 +70,39 @@ h1,h2,h3,p { margin:0 }
 h1 { font-size:34px; line-height:1.1; letter-spacing:-.035em; font-weight:700 }
 .page-head p { color:var(--muted); font-size:13px; margin-top:10px; line-height:1.5 }
 .head-tools { display:flex; align-items:center; gap:8px; flex:none }
-.btn,.command,.tabs button,.square { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:36px; border:1px solid var(--line-strong); border-radius:8px; background:var(--raised); color:var(--text); padding:0 12px; font-size:12px; font-weight:600; white-space:nowrap }
-.btn:hover,.command:hover,.tabs button:hover,.square:hover { background:var(--hover) }
-.btn .icon,.command .icon,.square .icon { width:15px; height:15px }
+.btn,.tabs button,.square { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:36px; border:1px solid var(--line-strong); border-radius:8px; background:var(--raised); color:var(--text); padding:0 12px; font-size:12px; font-weight:600; white-space:nowrap }
+.btn:hover,.tabs button:hover,.square:hover { background:var(--hover) }
+.btn .icon,.square .icon { width:15px; height:15px }
 .btn.primary { background:var(--accent); color:var(--on-accent); border-color:transparent }
 .btn.primary:hover { background:var(--accent-hover) }
 .btn.negative { color:var(--bad) }
 .btn.negative:hover { background:color-mix(in srgb,var(--bad) 13%,var(--surface)) }
 .btn.flat { background:none; border-color:transparent; color:var(--muted) }
 .btn.flat:hover { color:var(--text); background:var(--hover) }
-.command { background:var(--surface); color:var(--muted); font-weight:400; width:184px; justify-content:flex-start; border-color:var(--line) }
-.command kbd { margin-left:auto }
 kbd { font-family:var(--mono); border:1px solid var(--line-strong); border-radius:5px; padding:2px 5px; font-size:10px; line-height:1.25; font-weight:400; color:var(--muted); white-space:nowrap }
 .square { width:36px; padding:0; border-color:var(--line); background:var(--surface); color:var(--muted) }
+.command { position:relative }
+.command-shortcut {
+  display:none;
+  position:absolute;
+  z-index:2;
+  top:calc(100% + 6px);
+  left:50%;
+  transform:translateX(-50%);
+  padding:3px 6px;
+  background:var(--surface);
+  color:var(--text);
+  pointer-events:none;
+}
+.command:hover .command-shortcut { display:block }
 .overview-heading { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
-.hero { --hero-inset:24px; min-height:239px; container-type:inline-size; isolation:isolate; display:grid; grid-template-rows:auto 1fr; overflow:hidden; border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line)); border-radius:15px; background:linear-gradient(101deg,var(--hero-left) 26%,var(--hero-right) 100%) }
+.hero { --hero-inset:24px; min-height:239px; isolation:isolate; display:grid; grid-template-rows:auto 1fr; overflow:hidden; border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line)); border-radius:15px; background:linear-gradient(101deg,var(--hero-left) 26%,var(--hero-right) 100%) }
 .hero-top { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:14px var(--hero-inset) 0 }
 .hero-status,.hero-tools { display:flex; align-items:center; gap:8px; white-space:nowrap }
 .hero-status { color:var(--muted); font-weight:600; font-size:12px }
 .hero-tools { flex:none }
 .hero-body { position:relative; display:flex; align-items:center; padding-top:4px }
 .hero-copy { position:relative; z-index:1; width:57%; padding:14px 0 18px var(--hero-inset) }
-@container (max-width:680px) {
-  .hero-tools .command { width:auto }
-  .hero-tools kbd { display:none }
-}
-@container (max-width:340px) {
-  .hero-tools .command { width:36px; justify-content:center; padding:0 }
-  .hero-tools .command span { display:none }
-}
 .pill { display:inline-flex; align-items:center; gap:6px; padding:3px 8px; border:1px solid color-mix(in srgb,currentColor 28%,transparent); border-radius:999px; font-size:11px; font-weight:650; color:var(--good); background:color-mix(in srgb,currentColor 9%,transparent); white-space:nowrap }
 .pill.waiting { color:var(--warn) }
 .pill.running,.pill.review { color:var(--info) }
