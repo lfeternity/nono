@@ -3,7 +3,7 @@ param([switch]$StageOnly)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Version = "1.0.15"
+$Version = "1.0.16"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $standaloneProject = Join-Path $projectRoot "standalone\NoNoStandalone.csproj"

@@ -77,6 +77,7 @@ function loadNotes(value) {
   notes.splice(0,notes.length,...value.records);
   folderNames.clear();
   value.folders.forEach(item => folderNames.add(item));
+  noteFolderInfo = new Map(Object.entries(value.folderInfo));
   noteOrder = value.order;
   notePath = value.path;
   const index = notes.findIndex(note => note[4] === selected);
@@ -351,6 +352,7 @@ request("init").then(state => {
   clips.image = [];
   folderNames.clear();
   folderNames.add(rootFolder);
+  noteFolderInfo.clear();
   noteOrder = [];
   main.hidden = false;
   render();

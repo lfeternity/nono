@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -483,7 +484,8 @@ namespace NoNoStandalone
             notes.Clear();
             folders.Clear();
             var rows = new List<Tuple<FileInfo, string>>();
-            ReadFolder(root, "/", rows);
+            var folderInfo = new Dictionary<string, object>();
+            ReadFolder(new DirectoryInfo(root), "/", rows, folderInfo);
             string[][] records = rows.OrderByDescending(pair => pair.Item1.LastWriteTimeUtc).Select(pair =>
             {
                 FileInfo note = pair.Item1;
@@ -497,20 +499,27 @@ namespace NoNoStandalone
             }).ToArray();
             return new
             {
-                records, folders = folders.Keys.ToArray(), path = root, order = NotesStore.TreeOrder(root),
+                records, folders = folders.Keys.ToArray(), folderInfo, path = root, order = NotesStore.TreeOrder(root),
                 selected = selected == null ? null : NotesStore.TreeKey(root, selected),
                 folder = changedFolder == null ? null : NotesStore.TreeKey(root, changedFolder)
             };
         }
 
-        private void ReadFolder(string path, string key, List<Tuple<FileInfo, string>> rows)
+        private void ReadFolder(DirectoryInfo folder, string key, List<Tuple<FileInfo, string>> rows,
+            Dictionary<string, object> folderInfo)
         {
+            string path = folder.FullName;
             folders[key] = path;
+            folderInfo[key] = new
+            {
+                name = folder.Name,
+                createdAt = folder.CreationTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+            };
             foreach (FileInfo file in NotesStore.GetManagedNotes(path)) rows.Add(Tuple.Create(file, key));
             foreach (DirectoryInfo directory in NotesStore.GetManagedDirectories(path))
             {
                 string child = (key == "/" ? "" : key) + "/" + directory.Name;
-                ReadFolder(directory.FullName, child, rows);
+                ReadFolder(directory, child, rows, folderInfo);
             }
         }
 

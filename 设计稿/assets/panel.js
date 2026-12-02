@@ -286,6 +286,7 @@ function revealFolder(key) {
 
 function notesPage() {
   const current = notes[activeNote];
+  const viewingFolder = activeNote === -1;
   const children = new Map([...folderNames].map(folder => [folder, []]));
   for (const key of folderNames) {
     if (key !== rootFolder) children.get(folderParent(key))?.push({key,id:folderId(key),directory:true});
@@ -295,13 +296,26 @@ function notesPage() {
   const renderFolder = key => {
     const open = expandedFolders.has(key);
     const rows = (children.get(key) || []).sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
-    return `<li ${key === rootFolder ? "" : "data-note-gap"}><button type="button" class="note-node note-folder" data-folder-key="${esc(key)}" data-note-node="${esc(folderId(key))}" ${key === rootFolder ? "" : "data-note-movable"} aria-expanded="${open}" data-action="folder:toggle">
-      <span class="folder-caret" aria-hidden="true">${icon("right")}</span>${icon("folder")}<span>${esc(folderName(key))}</span></button>
+    return `<li class="note-folder-item" ${key === rootFolder ? "" : "data-note-gap"}>
+      <button type="button" class="note-node note-folder" data-folder-key="${esc(key)}" data-note-node="${esc(folderId(key))}" ${key === rootFolder ? "" : "data-note-movable"} aria-pressed="${viewingFolder && key === selectedFolder}" data-action="folder:select">
+        ${icon("folder")}<span>${esc(folderName(key))}</span>
+      </button>
+      <button type="button" class="folder-caret" data-folder-toggle="${esc(key)}" data-action="folder:toggle" aria-expanded="${open}" aria-label="${open ? "折叠" : "展开"}${esc(folderName(key))}">${icon("right")}</button>
       ${open && rows.length ? `<ul>${rows.map(item => item.directory ? renderFolder(item.key) :
         `<li data-note-gap><button type="button" class="note-node" data-note-node="${esc(item.id)}" data-action="note:select:${item.index}" data-note-movable aria-pressed="${item.index === activeNote}">${icon("note")}<span>${esc(item.title)}</span></button></li>`).join("")}</ul>` : ""}</li>`;
   };
   const tree = `<section class="card">${section("便签目录","folder",square("folder:new","新建目录","plus"))}<ul class="notes-tree" aria-label="便签目录">${renderFolder(rootFolder)}</ul></section>`;
-  const detail = current ? `<section class="card">${section("便签详情","note",`<div class="actions">${square("note:edit","编辑便签","edit")}${square("note:delete","删除便签","trash")}</div>`)}<div class="detail"><div><h3>${esc(current[0])}</h3><p>${esc(folderLabel(current[1]))} · 更新于 ${esc(current[2])}</p></div><div class="note-body">${esc(current[3])}</div><div class="actions">${action("note:edit","编辑内容","edit")}</div></div></section>` :
+  const folder = noteFolderInfo.get(selectedFolder);
+  const folderRows = children.get(selectedFolder) || [];
+  const subfolderCount = folderRows.filter(item => item.directory).length;
+  const detail = viewingFolder ? `<section class="card">${section("目录详情","folder")}
+    <dl class="detail folder-details">
+      <div><dt>目录名称</dt><dd>${esc(folder?.name ?? folderName(selectedFolder))}</dd></div>
+      <div><dt>创建时间</dt><dd>${esc(folder?.createdAt ?? "—")}</dd></div>
+      <div><dt>子目录数</dt><dd>${subfolderCount}</dd></div>
+      <div><dt>便签数</dt><dd>${folderRows.length - subfolderCount}</dd></div>
+    </dl></section>` :
+    current ? `<section class="card">${section("便签详情","note",`<div class="actions">${square("note:edit","编辑便签","edit")}${square("note:delete","删除便签","trash")}</div>`)}<div class="detail"><div><h3>${esc(current[0])}</h3><p>${esc(folderLabel(current[1]))} · 更新于 ${esc(current[2])}</p></div><div class="note-body">${esc(current[3])}</div><div class="actions">${action("note:edit","编辑内容","edit")}</div></div></section>` :
     `<section class="card">${empty("note","暂无便签","新建便签，把手头的想法记下来。")}</section>`;
   return header("notes",action("note:new","新建便签","plus","primary")) + `<div class="notes-split">${tree}${detail}</div>`;
 }
@@ -351,6 +365,11 @@ notes.forEach((note,index) => {
   note[4] = "preview-" + index;
 });
 const folderNames = new Set([rootFolder,...notes.map(note => note[1])]);
+let noteFolderInfo = new Map([
+  [rootFolder,{createdAt:"2025-05-12 09:29:00"}],
+  ["/项目记录",{createdAt:"2025-05-12 09:30:00"}],
+  ["/随手记",{createdAt:"2025-05-12 09:31:00"}],
+]);
 let nextPreviewNote = notes.length;
 let noteOrder = [...folderNames].filter(key => key !== rootFolder).map(folderId).concat(notes.map(note => noteId(note[4])));
 notes.forEach(note => revealFolder(note[1]));
@@ -384,12 +403,15 @@ function render(keepFocus = false, resetScroll = false) {
   clearNoteMenu();
   const oldControl = keepFocus ? document.activeElement?.dataset?.action : null;
   const oldNode = keepFocus ? document.activeElement?.dataset?.noteNode : null;
+  const oldToggle = keepFocus ? document.activeElement?.dataset?.folderToggle : null;
   const previousScroll = resetScroll ? 0 : main.scrollTop;
   renderFrame(page);
   main.innerHTML = renderPages[page](sub);
   main.scrollTop = previousScroll;
   if (oldControl && !dialog.open) {
-    const replacement = [...document.querySelectorAll("[data-action]")].find(node => node.dataset.action === oldControl && (!oldNode || node.dataset.noteNode === oldNode) && !node.disabled && !dialog.contains(node));
+    const replacement = [...document.querySelectorAll("[data-action]")].find(node =>
+      node.dataset.action === oldControl && (!oldNode || node.dataset.noteNode === oldNode) &&
+      (!oldToggle || node.dataset.folderToggle === oldToggle) && !node.disabled && !dialog.contains(node));
     (replacement || main).focus({preventScroll:true});
   }
 }
@@ -595,7 +617,7 @@ main.addEventListener("scroll",() => clearNoteMenu());
 function noteDropTarget(x, y, source) {
   const element = document.elementFromPoint(x,y);
   if (!element?.closest(".notes-tree")) return;
-  let node = element.closest("[data-note-node]");
+  let node = element.closest("[data-note-node]") || element.closest("[data-folder-toggle]")?.previousElementSibling;
   const gap = !node && element.closest("[data-note-gap]");
   if (gap) {
     node = gap.firstElementChild;
@@ -735,15 +757,22 @@ function previewChangeNotes(action, data) {
     const keys = [...folderNames].map(shifted);
     folderNames.clear();
     keys.forEach(key => folderNames.add(key));
+    noteFolderInfo = new Map([...noteFolderInfo].map(([key,info]) => [shifted(key),info]));
     notes.forEach(note => { note[1] = shifted(note[1]); });
     noteOrder = noteOrder.map(id => id.startsWith("d") ? folderId(shifted(id.slice(1))) : id);
   };
   if (action === "folder") {
     folder = uniqueFolder(folder,data.name);
     folderNames.add(folder);
+    const createdAt = new Intl.DateTimeFormat("sv-SE",{dateStyle:"short",timeStyle:"medium"}).format(new Date());
+    noteFolderInfo.set(folder,{createdAt});
     noteOrder.push(folderId(folder));
   } else if (action === "delete-folder") {
-    for (const dir of folderNames) if (inFolder(dir,key)) folderNames.delete(dir);
+    for (const dir of folderNames) {
+      if (!inFolder(dir,key)) continue;
+      folderNames.delete(dir);
+      noteFolderInfo.delete(dir);
+    }
     for (let i=notes.length-1;i>=0;i--) {
       if (!inFolder(notes[i][1],key)) continue;
       noteOrder = noteOrder.filter(id => id !== noteId(notes[i][4]));
@@ -960,9 +989,14 @@ function dispatch(name) {
 
 document.addEventListener("click", event => {
   const control = event.target.closest("[data-action]");
+  if (control?.dataset.action === "folder:select") {
+    selectedFolder = control.dataset.folderKey;
+    activeNote = -1;
+    render(true);
+    return;
+  }
   if (control?.dataset.action === "folder:toggle") {
-    const key = control.dataset.folderKey;
-    selectedFolder = key;
+    const key = control.dataset.folderToggle;
     if (expandedFolders.has(key)) expandedFolders.delete(key);
     else expandedFolders.add(key);
     render(true);

@@ -233,16 +233,24 @@ td .actions { justify-content:flex-end; flex-wrap:nowrap }
 .notes-tree li[data-note-gap] { padding-top:6px }
 .notes-tree ul { margin-left:16px; border-left:1px solid var(--line); padding-left:3px }
 .note-node { position:relative; display:flex; align-items:center; gap:8px; width:100%; min-height:34px; padding:5px 7px; border:1px solid transparent; border-radius:6px; color:inherit; background:transparent; text-align:left; cursor:pointer }
-.note-node:not(.note-folder) { padding-left:24px }
+.note-node { padding-left:27px }
 .note-node[data-note-movable] { cursor:grab; touch-action:none; user-select:none }
 [data-note-dragging], [data-note-dragging] .note-node { cursor:grabbing }
 .note-node[data-note-source] { opacity:.6 }
 .note-node > span:last-child { min-width:0; overflow-wrap:anywhere }
 .note-node:hover,.note-node[aria-pressed="true"] { background:var(--hover); border-color:var(--line) }
 .note-node .icon { width:15px; height:15px; color:var(--soft); flex:none }
-.folder-caret { display:flex; width:11px }
+.note-folder-item { position:relative }
+.folder-caret { position:absolute; top:5px; left:3px; display:grid; place-items:center; width:22px; height:24px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--soft); cursor:pointer }
+.note-folder-item[data-note-gap] > .folder-caret { top:11px }
+.folder-caret:hover { background:var(--hover); color:var(--text) }
 .folder-caret .icon { width:11px; height:11px }
-.note-folder[aria-expanded="true"] .folder-caret { transform:rotate(90deg) }
+.folder-caret[aria-expanded="true"] .icon { transform:rotate(90deg) }
+.note-folder[aria-pressed="true"] { background:var(--tint); border-color:var(--accent) }
+.folder-details,.folder-details dd { margin:0 }
+.folder-details > div { display:grid; grid-template-columns:5.5em minmax(0,1fr); gap:8px }
+.folder-details dt { color:var(--muted); font-size:12px }
+.folder-details dd { overflow-wrap:anywhere }
 .note-node[data-note-drop="inside"] { border-color:var(--accent); background:var(--tint) }
 .note-node[data-note-drop="before"]::before,.note-node[data-note-drop="after"]::after { content:""; position:absolute; z-index:1; left:2px; right:2px; height:2px; border-radius:2px; background:var(--accent); pointer-events:none }
 .note-node[data-note-drop="before"]::before { top:-1px }
