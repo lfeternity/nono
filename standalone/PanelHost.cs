@@ -36,12 +36,17 @@ namespace NoNoStandalone
         private readonly Icon panelIcon;
         private readonly Timer stateTimer = new Timer { Interval = 750 };
         private readonly Dictionary<string, ClipboardHistoryItem> images = new Dictionary<string, ClipboardHistoryItem>();
-        private readonly Dictionary<string, string> notes = new Dictionary<string, string>();
-        private readonly Dictionary<string, string> folders = new Dictionary<string, string>();
+        private Dictionary<string, string> notes = new Dictionary<string, string>();
+        private Dictionary<string, string> folders = new Dictionary<string, string>();
         private List<SystemTarget> queryResults = new List<SystemTarget>();
         private PerformanceCounter cpu;
         private string lastStatus;
         private bool windowReady;
+        private bool firstFrameReady;
+        private readonly TaskCompletionSource<bool> firstFrame =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private const int DwmwaCloak = 13;
+        private int startupCloakResult;
 
         public PanelHost(Action<string, bool> play, Func<CodexActivitySnapshot> status,
             Func<CodexActivitySnapshot> forceStatus, Func<bool> follow, Action<bool> setFollow,
@@ -86,16 +91,40 @@ namespace NoNoStandalone
             base.OnShown(e);
             try
             {
-                await InitializeAsync();
+                if (!preview) Marshal.ThrowExceptionForHR(startupCloakResult);
+                Task startup = StartPanelAsync();
+                if (await Task.WhenAny(startup, Task.Delay(TimeSpan.FromSeconds(20))) != startup)
+                    throw new TimeoutException("The panel did not render its first frame.");
+                await startup;
+                if (preview || IsDisposed) return;
+                firstFrameReady = true;
+                Marshal.ThrowExceptionForHR(SetStartupCloak(false));
+                OnPanelVisibilityChanged();
+                Activate();
             }
             catch (Exception ex)
             {
                 if (IsDisposed) return;
                 ProgramLog.Write("Panel WebView2 startup", ex);
-                MessageBox.Show(this, "无法加载诺诺面板。请检查 Microsoft Edge WebView2 Runtime 是否可用。",
+                MessageBox.Show("无法加载诺诺面板。请重试，或检查 Microsoft Edge WebView2 Runtime 是否可用。",
                     "诺诺面板", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close();
             }
+        }
+
+        private async Task StartPanelAsync()
+        {
+            await InitializeAsync();
+            if (!preview && !IsDisposed)
+                await firstFrame.Task;
+        }
+
+        protected override bool ShowWithoutActivation => !preview && !firstFrameReady;
+
+        private int SetStartupCloak(bool cloak)
+        {
+            int value = cloak ? 1 : 0;
+            return DwmSetWindowAttribute(Handle, DwmwaCloak, ref value, sizeof(int));
         }
 
         private async Task InitializeAsync()
@@ -126,7 +155,11 @@ namespace NoNoStandalone
             if (!preview)
             {
                 core.WebMessageReceived += ReceiveMessage;
-                stateTimer.Start();
+                core.NavigationCompleted += (sender, args) =>
+                {
+                    if (!args.IsSuccess)
+                        firstFrame.TrySetException(new InvalidOperationException("Panel navigation failed: " + args.WebErrorStatus));
+                };
             }
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
             core.Navigate(Origin + "/index.html");
@@ -261,6 +294,9 @@ namespace NoNoStandalone
             switch (operation)
             {
                 case "init":
+                    NotePanelSnapshot startupNotes = await Task.Run(() => ReadNotesSnapshot());
+                    if (IsDisposed) return null;
+                    ApplyNotesSnapshot(startupNotes);
                     windowReady = true;
                     return new
                     {
@@ -273,12 +309,15 @@ namespace NoNoStandalone
                         systemDark = IsSystemDark(),
                         links = ReadEntries(false),
                         apps = ReadEntries(true),
-                        notes = ReadNotes(),
+                        notes = startupNotes.Payload,
                         clips = ReadClipboard(),
                         keys = ReadHotkeys(),
                         translation = ReadTranslation(),
                         assistant = TakeAssistantTarget()
                     };
+                case "panel-ready":
+                    firstFrame.TrySetResult(true);
+                    return null;
                 case "window":
                     switch (Value(request, "action"))
                     {
@@ -351,7 +390,7 @@ namespace NoNoStandalone
                     if (translate != null) await translate();
                     return null;
                 case "metrics":
-                    return ReadMetrics();
+                    return PanelIsVisible ? ReadMetrics() : null;
                 case "ports":
                     queryResults = await Task.Run(() => SystemTargetProvider.Query(Value(request, "query")));
                     return queryResults.Take(50)
@@ -486,49 +525,70 @@ namespace NoNoStandalone
             }
         }
 
+        private sealed class NotePanelSnapshot
+        {
+            public readonly Dictionary<string, string> Notes = new Dictionary<string, string>();
+            public readonly Dictionary<string, string> Folders = new Dictionary<string, string>();
+            public object Payload;
+        }
+
+        private void ApplyNotesSnapshot(NotePanelSnapshot snapshot)
+        {
+            notes = snapshot.Notes;
+            folders = snapshot.Folders;
+        }
+
         private object ReadNotes(string selected = null, string changedFolder = null)
         {
+            NotePanelSnapshot snapshot = ReadNotesSnapshot(selected, changedFolder);
+            ApplyNotesSnapshot(snapshot);
+            return snapshot.Payload;
+        }
+
+        private static NotePanelSnapshot ReadNotesSnapshot(string selected = null, string changedFolder = null)
+        {
             NotesStore.EnsureSeed();
-            string root = NotesStore.Root;
-            notes.Clear();
-            folders.Clear();
+            string root = NotesStore.NormalizeDirectoryPath(NotesStore.Root);
+            NotesStore.ManagedIndex index = NotesStore.LoadManagedIndex(root);
+            var snapshot = new NotePanelSnapshot();
             var rows = new List<Tuple<FileInfo, string>>();
             var folderInfo = new Dictionary<string, object>();
-            ReadFolder(new DirectoryInfo(root), "/", rows, folderInfo);
+            ReadFolder(new DirectoryInfo(root), "/", index, snapshot, rows, folderInfo);
             string[][] records = rows.OrderByDescending(pair => pair.Item1.LastWriteTimeUtc).Select(pair =>
             {
                 FileInfo note = pair.Item1;
                 string key = NotesStore.TreeKey(root, note.FullName);
-                notes[key] = note.FullName;
+                snapshot.Notes[key] = note.FullName;
                 string content;
                 try { content = File.ReadAllText(note.FullName, Encoding.UTF8); }
                 catch (IOException) { content = "暂时无法读取便签。"; }
                 catch (UnauthorizedAccessException) { content = "暂时无法读取便签。"; }
                 return new[] { Path.GetFileNameWithoutExtension(note.Name), pair.Item2, note.LastWriteTime.ToString("MM-dd HH:mm"), content, key };
             }).ToArray();
-            return new
+            snapshot.Payload = new
             {
-                records, folders = folders.Keys.ToArray(), folderInfo, path = root, order = NotesStore.TreeOrder(root),
+                records, folders = snapshot.Folders.Keys.ToArray(), folderInfo, path = root, order = index.Order,
                 selected = selected == null ? null : NotesStore.TreeKey(root, selected),
                 folder = changedFolder == null ? null : NotesStore.TreeKey(root, changedFolder)
             };
+            return snapshot;
         }
 
-        private void ReadFolder(DirectoryInfo folder, string key, List<Tuple<FileInfo, string>> rows,
-            Dictionary<string, object> folderInfo)
+        private static void ReadFolder(DirectoryInfo folder, string key, NotesStore.ManagedIndex index,
+            NotePanelSnapshot snapshot, List<Tuple<FileInfo, string>> rows, Dictionary<string, object> folderInfo)
         {
             string path = folder.FullName;
-            folders[key] = path;
+            snapshot.Folders[key] = path;
             folderInfo[key] = new
             {
                 name = folder.Name,
                 createdAt = folder.CreationTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
             };
-            foreach (FileInfo file in NotesStore.GetManagedNotes(path)) rows.Add(Tuple.Create(file, key));
-            foreach (DirectoryInfo directory in NotesStore.GetManagedDirectories(path))
+            foreach (FileInfo file in index.Notes[path]) rows.Add(Tuple.Create(file, key));
+            foreach (DirectoryInfo directory in index.Directories[path])
             {
                 string child = (key == "/" ? "" : key) + "/" + directory.Name;
-                ReadFolder(directory, child, rows, folderInfo);
+                ReadFolder(directory, child, index, snapshot, rows, folderInfo);
             }
         }
 
@@ -748,7 +808,30 @@ namespace NoNoStandalone
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            // Cloak before WinForms makes the HWND visible so WebView2 can paint without flashing an empty window.
+            if (!preview && !firstFrameReady) startupCloakResult = SetStartupCloak(true);
             UpdateWindowRegion();
+        }
+
+        private bool PanelIsVisible => firstFrameReady && Visible && WindowState != FormWindowState.Minimized;
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            OnPanelVisibilityChanged();
+        }
+
+        private void OnPanelVisibilityChanged()
+        {
+            if (!firstFrameReady || Disposing || IsDisposed) return;
+            bool visible = PanelIsVisible;
+            Post(new { evt = "panel-visibility", visible });
+            if (visible)
+            {
+                stateTimer.Start();
+                PushCodex();
+            }
+            else stateTimer.Stop();
         }
 
         protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -781,12 +864,14 @@ namespace NoNoStandalone
             base.OnResize(e);
             UpdateWindowRegion();
             if (windowReady) Post(new { evt = "window", maximized = WindowState == FormWindowState.Maximized });
+            if (firstFrameReady && PanelIsVisible != stateTimer.Enabled) OnPanelVisibilityChanged();
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                firstFrame.TrySetCanceled();
                 stateTimer.Dispose();
                 Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
                 ClipboardSessionHistory.Changed -= ClipboardChanged;
@@ -795,6 +880,9 @@ namespace NoNoStandalone
             }
             base.Dispose(disposing);
         }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
         [DllImport("gdi32.dll")]
         private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);

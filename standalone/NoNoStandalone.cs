@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Globalization;
+using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Reflection;
@@ -8215,6 +8216,43 @@ $result.Text";
             return notes.GetRange(0, Math.Min(count, notes.Count)).ToArray();
         }
 
+        internal sealed class ManagedIndex
+        {
+            public ILookup<string, FileInfo> Notes;
+            public ILookup<string, DirectoryInfo> Directories;
+            public string[] Order;
+        }
+
+        public static ManagedIndex LoadManagedIndex(string root)
+        {
+            var notes = new List<FileInfo>();
+            var directories = new List<DirectoryInfo>();
+            var order = new List<string>();
+            foreach (string[] row in PanelStorage.LoadRows(PanelStorage.NotesIndexFile))
+            {
+                if (!IsEntryForRoot(row, root) || row.Length < 3) continue;
+                string path = ResolveEntryPath(root, row[2]);
+                if (String.IsNullOrEmpty(path)) continue;
+
+                if (row[1] == NoteEntryKind)
+                {
+                    order.Add("n" + TreeKey(root, path));
+                    if (File.Exists(path)) notes.Add(new FileInfo(path));
+                }
+                else if (row[1] == DirectoryEntryKind)
+                {
+                    order.Add("d" + TreeKey(root, path));
+                    if (Directory.Exists(path)) directories.Add(new DirectoryInfo(path));
+                }
+            }
+            return new ManagedIndex
+            {
+                Notes = notes.ToLookup(note => note.DirectoryName, StringComparer.OrdinalIgnoreCase),
+                Directories = directories.ToLookup(directory => directory.Parent?.FullName, StringComparer.OrdinalIgnoreCase),
+                Order = order.ToArray()
+            };
+        }
+
         public static FileInfo[] GetManagedNotes(string directory)
         {
             string root = NormalizeDirectoryPath(Root);
@@ -8796,7 +8834,7 @@ $result.Text";
             }
         }
 
-        private static string NormalizeDirectoryPath(string path)
+        internal static string NormalizeDirectoryPath(string path)
         {
             string fullPath = Path.GetFullPath(path);
             string pathRoot = Path.GetPathRoot(fullPath);

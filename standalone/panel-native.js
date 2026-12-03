@@ -8,6 +8,7 @@ let metricState = {};
 let currentColor = "";
 let animationUntil = 0;
 let refreshingClips = false;
+let metricsTimer;
 const sampleDispatch = dispatch;
 const samplePlayPet = playPet;
 
@@ -47,6 +48,15 @@ webView.addEventListener("message",event => {
     if (theme === "system") { applyTheme(); if (!isAssistantPage()) render(true); }
   }
   if (evt === "window") document.body.classList.toggle("max-window",maximized);
+  if (evt === "panel-visibility") {
+    if (event.data.visible && metricsTimer === undefined) {
+      metricsTimer = setInterval(refreshMetrics,2500);
+      refreshMetrics();
+    } else if (!event.data.visible) {
+      clearInterval(metricsTimer);
+      metricsTimer = undefined;
+    }
+  }
 });
 
 
@@ -469,9 +479,11 @@ document.addEventListener("dblclick",event => {
 });
 
 async function refreshMetrics() {
-  if (route().page !== "toolbox" || dialog.open) return;
+  if (metricsTimer === undefined || route().page !== "toolbox" || dialog.open) return;
   try {
-    metricState = await request("metrics");
+    const metrics = await request("metrics");
+    if (!metrics || metricsTimer === undefined) return;
+    metricState = metrics;
     const cards = main.querySelectorAll(".metric");
     metricRows().forEach(([,title,value,subtitle,width],index) => {
       const card = cards[index];
@@ -484,6 +496,11 @@ async function refreshMetrics() {
       if (index === 2) card.querySelector(".metric-label").lastChild.textContent = title;
     });
   } catch(error) { report(error); }
+}
+
+function notifyFirstFrame() {
+  // The second animation frame runs after the first layout and paint opportunity.
+  requestAnimationFrame(() => requestAnimationFrame(() => request("panel-ready").catch(report)));
 }
 
 main.hidden = true;
@@ -505,8 +522,8 @@ request("init").then(state => {
   main.hidden = false;
   if (state.assistant) openAssistantCard(state.assistant);
   render();
+  notifyFirstFrame();
   updateAssistantPage().catch(report);
-  refreshMetrics();
 }).catch(error => {
   entries.links = [];
   entries.apps = [];
@@ -519,8 +536,8 @@ request("init").then(state => {
   noteOrder = [];
   main.hidden = false;
   render();
+  notifyFirstFrame();
   report(error);
 });
 
 window.addEventListener("hashchange",refreshMetrics);
-setInterval(refreshMetrics,2500);
