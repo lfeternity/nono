@@ -5,7 +5,7 @@
       Manufacturer="NoNo Project"
       Version="$(var.ProductVersion)"
       Language="2052"
-      ProductCode="{86B5D883-2B07-4AAF-A6B2-8772F1D25434}"
+      ProductCode="{6736C968-2F42-4DC6-95B5-840789FFB064}"
       UpgradeCode="{8E65D65C-677E-454B-9F1E-73E9B935E982}"
       Scope="perUser"
       InstallerVersion="500"

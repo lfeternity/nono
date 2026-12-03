@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>诺诺面板 · 加载过渡设计稿</title>
+  <link rel="stylesheet" href="assets/panel.css">
+  <style>
+    html { color-scheme: dark; }
+    body { margin: 0; padding: 0; background: #090e14; }
+    .prototype { max-width: 1440px; margin: 0 auto; padding: 32px clamp(16px, 4vw, 58px) 28px; }
+    .demo-heading { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 20px; margin-bottom: 24px; }
+    .demo-heading h1 { margin: 0 0 6px; font-size: clamp(23px, 3vw, 32px); line-height: 1.2; }
+    .demo-heading p { margin: 0; color: var(--muted); font-size: 13px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .controls button { padding: 8px 13px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); background: var(--surface); cursor: pointer; }
+    .controls button:hover { border-color: var(--accent); }
+    .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    #play { border-color: transparent; background: var(--accent); color: #102522; font-weight: 650; }
+
+    .viewport { position: relative; isolation: isolate; height: clamp(540px, calc(100vh - 186px), 860px); }
+    .panel {
+      position: absolute; width: 100%; height: 100%; border: 0;
+      opacity: 0; visibility: hidden;
+    }
+    .panel.is-ready { opacity: 1; visibility: visible; transition: opacity 180ms ease-out; }
+    .preview-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .startup { position: absolute; inset: 0; display: none; place-items: center; pointer-events: none; }
+    .startup.is-loading { display: grid; }
+
+    .orbit { position: relative; display: grid; place-items: center; width: 124px; height: 124px; }
+    .orbit::before, .orbit::after { content: ""; position: absolute; inset: 0; border-radius: 50%; }
+    .orbit::before { border: 1px solid #36545a; }
+    .orbit::after { border: 2px solid transparent; border-top-color: var(--accent); border-left-color: var(--accent); transform: rotate(20deg); }
+    .startup.is-loading .orbit::after { animation: orbit 1.15s linear infinite; }
+    .orbit img { width: 78px; height: 84px; object-fit: contain; }
+    @keyframes orbit { to { transform: rotate(380deg); } }
+    @media (max-width: 760px) {
+      .prototype { padding-inline: 10px; }
+      .demo-heading { padding-inline: 8px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .panel.is-ready { transition: none; }
+      .startup.is-loading .orbit::after { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="prototype">
+    <header class="demo-heading">
+      <div>
+        <h1>面板加载过渡</h1>
+        <p>打开后显示加载状态，页面就绪时淡入总览。</p>
+      </div>
+      <div class="controls" aria-label="原型预览">
+        <button type="button" data-duration="80">快速打开</button>
+        <button type="button" data-duration="4600">较慢打开</button>
+        <button type="button" data-duration="1900" id="play">重播加载</button>
+      </div>
+    </header>
+    <p class="preview-status" id="previewState" role="status">正在准备面板</p>
+    <div class="viewport">
+      <iframe class="panel" id="panel" title="诺诺面板总览" inert></iframe>
+      <div class="startup" id="startup" aria-hidden="true">
+        <div class="orbit"><img src="assets/pet-idle.png" alt=""></div>
+      </div>
+    </div>
+  </main>
+  <script>
+    let panel = document.getElementById('panel');
+    const startup = document.getElementById('startup');
+    const previewState = document.getElementById('previewState');
+    const controls = document.querySelectorAll('[data-duration]');
+    let currentRun = 0;
+
+    function setLoading(loading, showAnimation = loading) {
+      startup.classList.toggle('is-loading', showAnimation);
+      panel.inert = loading;
+      panel.classList.toggle('is-ready', !loading);
+      previewState.textContent = loading ? '正在准备面板' : '面板已就绪';
+    }
+
+    async function play(duration) {
+      const run = ++currentRun;
+      const nextPanel = panel.cloneNode();
+      nextPanel.classList.remove('is-ready');
+      const loaded = new Promise(resolve => nextPanel.addEventListener('load', resolve, { once: true }));
+      nextPanel.src = '诺诺面板.html#overview';
+      panel.replaceWith(nextPanel);
+      panel = nextPanel;
+      setLoading(true, duration >= 150);
+      await Promise.all([loaded, new Promise(resolve => setTimeout(resolve, duration))]);
+      if (run === currentRun) setLoading(false);
+    }
+
+    for (const button of controls) {
+      button.addEventListener('click', () => play(Number(button.dataset.duration)));
+    }
+    play(1900);
+  </script>
+</body>
+</html>

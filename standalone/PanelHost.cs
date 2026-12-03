@@ -43,6 +43,11 @@ namespace NoNoStandalone
         private string lastStatus;
         private bool windowReady;
         private bool firstFrameReady;
+        private PanelStartupAnimation startupAnimation;
+        private PanelStartupHandoff startupHandoff;
+        private Point launchLocation;
+        private bool startupParked;
+        public bool CanActivatePanel => firstFrameReady;
         private readonly TaskCompletionSource<bool> firstFrame =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private const int DwmwaCloak = 13;
@@ -93,22 +98,134 @@ namespace NoNoStandalone
             {
                 if (!preview) Marshal.ThrowExceptionForHR(startupCloakResult);
                 Task startup = StartPanelAsync();
-                if (await Task.WhenAny(startup, Task.Delay(TimeSpan.FromSeconds(20))) != startup)
+                Task<Task> completion = Task.WhenAny(startup, Task.Delay(TimeSpan.FromSeconds(20)));
+                bool animate = !preview && PanelStartupAnimation.MotionEnabled;
+                if (!preview && await Task.WhenAny(completion, Task.Delay(150)) != completion
+                    && !completion.IsCompleted && !IsDisposed)
+                    ShowStartupAnimation(animate);
+
+                if (await completion != startup)
                     throw new TimeoutException("The panel did not render its first frame.");
                 await startup;
                 if (preview || IsDisposed) return;
+                await RevealPanelAsync();
+                if (IsDisposed) return;
                 firstFrameReady = true;
-                Marshal.ThrowExceptionForHR(SetStartupCloak(false));
                 OnPanelVisibilityChanged();
                 Activate();
             }
             catch (Exception ex)
             {
                 if (IsDisposed) return;
+                StopStartupAnimation();
                 ProgramLog.Write("Panel WebView2 startup", ex);
                 MessageBox.Show("无法加载诺诺面板。请重试，或检查 Microsoft Edge WebView2 Runtime 是否可用。",
                     "诺诺面板", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close();
+            }
+        }
+
+        private Point StartupCenter => startupParked
+            ? new Point(launchLocation.X + ClientSize.Width / 2, launchLocation.Y + ClientSize.Height / 2)
+            : PointToScreen(new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+
+        private void ShowStartupAnimation(bool animate)
+        {
+            try
+            {
+                startupAnimation = new PanelStartupAnimation(StartupCenter, DeviceDpi, animate);
+                startupAnimation.Start();
+            }
+            catch (Exception ex)
+            {
+                StopStartupAnimation();
+                ProgramLog.Write("Panel loading animation", ex);
+            }
+        }
+
+        private void StopStartupAnimation()
+        {
+            startupAnimation?.Dispose();
+            startupAnimation = null;
+        }
+
+        private async Task RevealPanelAsync()
+        {
+            // Keep the spinner at the target location while WebView2 presents its first frame off-screen.
+            Rectangle destination = Bounds;
+            int destinationDpi = DeviceDpi;
+            launchLocation = destination.Location;
+            startupParked = true;
+            bool panelPresented = false;
+            try
+            {
+                Rectangle desktop = SystemInformation.VirtualScreen;
+                Location = new Point(desktop.Right + 32, destination.Top);
+                Marshal.ThrowExceptionForHR(SetStartupCloak(false));
+
+                var stream = new MemoryStream();
+                try
+                {
+                    Task capture = browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+                    if (await Task.WhenAny(capture, Task.Delay(6000)) != capture)
+                    {
+                        MemoryStream pending = stream;
+                        stream = null;
+                        _ = capture.ContinueWith(task =>
+                        {
+                            if (task.IsFaulted) ProgramLog.Write("Panel startup capture", task.Exception);
+                            pending.Dispose();
+                        }, TaskScheduler.Default);
+                        throw new TimeoutException("WebView2 did not capture the rendered startup page.");
+                    }
+                    await capture;
+                    if (IsDisposed) return;
+
+                    stream.Position = 0;
+                    IntPtr frame = await Task.Run(() => PanelStartupHandoff.CreateFrame(stream, destination.Size, destinationDpi));
+                    try
+                    {
+                        if (IsDisposed) return;
+                        startupHandoff = new PanelStartupHandoff(frame, destination);
+                        frame = IntPtr.Zero;
+                    }
+                    finally
+                    {
+                        NativeMethods.DeleteLayeredBitmapHandle(frame);
+                    }
+                }
+                finally
+                {
+                    stream?.Dispose();
+                }
+
+                // The fully rendered image replaces the animation and covers the live window
+                // until it has presented an on-screen frame at the correct size.
+                startupHandoff.ShowFrame();
+                StopStartupAnimation();
+                Bounds = destination;
+                startupParked = false;
+                startupHandoff.PlaceAbove(Handle);
+                Task presentation = browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, Stream.Null);
+                if (await Task.WhenAny(presentation, Task.Delay(6000)) != presentation)
+                {
+                    _ = presentation.ContinueWith(task => ProgramLog.Write("Panel startup presentation", task.Exception),
+                        TaskContinuationOptions.OnlyOnFaulted);
+                    throw new TimeoutException("WebView2 did not present the on-screen panel.");
+                }
+                await presentation;
+                panelPresented = true;
+            }
+            finally
+            {
+                if (!panelPresented && !IsDisposed)
+                {
+                    SetStartupCloak(true);
+                    Bounds = destination;
+                    startupParked = false;
+                }
+                startupHandoff?.Dispose();
+                startupHandoff = null;
             }
         }
 
@@ -834,6 +951,12 @@ namespace NoNoStandalone
             else stateTimer.Stop();
         }
 
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            startupAnimation?.MoveTo(StartupCenter);
+        }
+
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
@@ -863,6 +986,7 @@ namespace NoNoStandalone
         {
             base.OnResize(e);
             UpdateWindowRegion();
+            startupAnimation?.MoveTo(StartupCenter);
             if (windowReady) Post(new { evt = "window", maximized = WindowState == FormWindowState.Maximized });
             if (firstFrameReady && PanelIsVisible != stateTimer.Enabled) OnPanelVisibilityChanged();
         }
@@ -871,6 +995,9 @@ namespace NoNoStandalone
         {
             if (disposing)
             {
+                StopStartupAnimation();
+                startupHandoff?.Dispose();
+                startupHandoff = null;
                 firstFrame.TrySetCanceled();
                 stateTimer.Dispose();
                 Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;

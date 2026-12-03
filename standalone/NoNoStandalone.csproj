@@ -25,6 +25,7 @@
     <EmbeddedResource Include="..\设计稿\快速直达\快速直达-精简版.html" LogicalName="quick-launcher.design.html" />
     <EmbeddedResource Include="quick-launcher-native.js" LogicalName="quick-launcher.native.js" />
     <Compile Include="PanelHost.cs" />
+    <Compile Include="PanelStartupAnimation.cs" />
     <Compile Include="PanelAssistantSettings.cs" />
     <EmbeddedResource Include="..\设计稿\诺诺面板.html" LogicalName="panel.index.html" />
     <EmbeddedResource Include="..\设计稿\assets\panel.css" LogicalName="panel.assets.panel.css" />

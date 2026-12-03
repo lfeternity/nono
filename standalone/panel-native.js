@@ -498,8 +498,11 @@ async function refreshMetrics() {
   } catch(error) { report(error); }
 }
 
-function notifyFirstFrame() {
-  // The second animation frame runs after the first layout and paint opportunity.
+async function notifyFirstFrame() {
+  await Promise.all([
+    document.fonts.ready,
+    ...Array.from(document.images, image => image.decode().catch(() => {}))
+  ]);
   requestAnimationFrame(() => requestAnimationFrame(() => request("panel-ready").catch(report)));
 }
 

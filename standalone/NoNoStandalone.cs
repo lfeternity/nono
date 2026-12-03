@@ -1408,7 +1408,7 @@ namespace NoNoStandalone
 
             panelForm.TopMost = false;
             KeepFormInsideWorkingArea(panelForm, 12);
-            panelForm.Activate();
+            if (panelForm.CanActivatePanel) panelForm.Activate();
             if (assistant != null) panelForm.OpenAssistantSettings(assistant);
             Play("review", true);
         }
@@ -12780,7 +12780,7 @@ $result.Text";
             }
         }
 
-        public static void UpdateLayeredBitmap(IntPtr handle, IntPtr bitmapHandle, Size size, Point location)
+        public static void UpdateLayeredBitmap(IntPtr handle, IntPtr bitmapHandle, Size size, Point location, byte opacity = 255)
         {
             IntPtr screenDc = GetDC(IntPtr.Zero);
             IntPtr memoryDc = CreateCompatibleDC(screenDc);
@@ -12792,7 +12792,7 @@ $result.Text";
                 BlendFunction blend = new BlendFunction();
                 blend.BlendOp = AC_SRC_OVER;
                 blend.BlendFlags = 0;
-                blend.SourceConstantAlpha = 255;
+                blend.SourceConstantAlpha = opacity;
                 blend.AlphaFormat = AC_SRC_ALPHA;
 
                 if (!UpdateLayeredWindow(handle, screenDc, ref location, ref size, memoryDc, ref source, 0, ref blend, ULW_ALPHA))
