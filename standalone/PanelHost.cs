@@ -52,6 +52,11 @@ namespace NoNoStandalone
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private const int DwmwaCloak = 13;
         private int startupCloakResult;
+        private bool compositorOwnsCorners;
+        private Size regionSize;
+        private int regionDpi;
+        private Rectangle lastNormalBounds;
+        private bool restoringFromMinimize;
 
         public PanelHost(Action<string, bool> play, Func<CodexActivitySnapshot> status,
             Func<CodexActivitySnapshot> forceStatus, Func<bool> follow, Action<bool> setFollow,
@@ -91,6 +96,85 @@ namespace NoNoStandalone
             }
         }
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                const int WS_CAPTION = 0x00C00000;
+                const int WS_THICKFRAME = 0x00040000;
+                const int WS_SYSMENU = 0x00080000;
+                const int WS_MINIMIZEBOX = 0x00020000;
+
+                // The compositor uses the frame styles for window transitions.
+                // WndProc extends the client area over the native frame.
+                CreateParams parameters = base.CreateParams;
+                parameters.Style |= WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX;
+                return parameters;
+            }
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            const int WM_NCCALCSIZE = 0x0083;
+            if (message.Msg == WM_NCCALCSIZE)
+            {
+                // Use the entire window rectangle for the WebView and its custom title bar.
+                message.Result = IntPtr.Zero;
+                return;
+            }
+
+            const int WM_WINDOWPOSCHANGING = 0x0046;
+            const int WM_WINDOWPOSCHANGED = 0x0047;
+            const int WM_SIZE = 0x0005;
+            const int SIZE_MINIMIZED = 1;
+
+            if (message.Msg == WM_WINDOWPOSCHANGING && firstFrameReady && !restoringFromMinimize
+                && WindowState == FormWindowState.Normal)
+                RememberNormalBounds();
+
+            base.WndProc(ref message);
+
+            if (!firstFrameReady || Disposing || IsDisposed) return;
+
+            if (message.Msg == WM_SIZE)
+            {
+                if (message.WParam.ToInt64() == SIZE_MINIMIZED)
+                {
+                    restoringFromMinimize = true;
+                }
+                else if (restoringFromMinimize)
+                {
+                    // Let Explorer and WinForms finish the restore before reconciling bounds.
+                    BeginInvoke((Action)RestoreNormalBounds);
+                }
+            }
+            else if (message.Msg == WM_WINDOWPOSCHANGED && !restoringFromMinimize
+                && WindowState == FormWindowState.Normal)
+            {
+                RememberNormalBounds();
+            }
+        }
+
+        private void RestoreNormalBounds()
+        {
+            if (!restoringFromMinimize || IsDisposed || WindowState == FormWindowState.Minimized) return;
+            restoringFromMinimize = false;
+            if (WindowState != FormWindowState.Normal || lastNormalBounds.IsEmpty) return;
+            if (!GetWindowRect(Handle, out PanelRect current) || current.Bounds == lastNormalBounds) return;
+            const uint NoZOrderOrActivation = 0x0014;
+            SetWindowPos(Handle, IntPtr.Zero, lastNormalBounds.X, lastNormalBounds.Y,
+                lastNormalBounds.Width, lastNormalBounds.Height, NoZOrderOrActivation);
+        }
+
+        private void RememberNormalBounds()
+        {
+            if (!GetWindowRect(Handle, out PanelRect current)) return;
+            Rectangle bounds = current.Bounds;
+            if (bounds.Width >= MinimumSize.Width && bounds.Height >= MinimumSize.Height
+                && Screen.AllScreens.Any(screen => screen.Bounds.IntersectsWith(bounds)))
+                lastNormalBounds = bounds;
+        }
+
         protected override async void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -111,6 +195,7 @@ namespace NoNoStandalone
                 await RevealPanelAsync();
                 if (IsDisposed) return;
                 firstFrameReady = true;
+                RememberNormalBounds();
                 OnPanelVisibilityChanged();
                 Activate();
             }
@@ -927,6 +1012,14 @@ namespace NoNoStandalone
             base.OnHandleCreated(e);
             // Cloak before WinForms makes the HWND visible so WebView2 can paint without flashing an empty window.
             if (!preview && !firstFrameReady) startupCloakResult = SetStartupCloak(true);
+            if (!preview)
+            {
+                const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+                const int DWMWCP_ROUND = 2;
+                int preference = DWMWCP_ROUND;
+                compositorOwnsCorners = DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE,
+                    ref preference, sizeof(int)) >= 0;
+            }
             UpdateWindowRegion();
         }
 
@@ -965,13 +1058,16 @@ namespace NoNoStandalone
 
         private void UpdateWindowRegion()
         {
-            if (preview || !IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+            if (preview || compositorOwnsCorners || !IsHandleCreated || WindowState == FormWindowState.Minimized) return;
             if (WindowState == FormWindowState.Maximized)
             {
                 if (Region != null) Region = null;
+                regionSize = Size.Empty;
                 return;
             }
-            if (Width <= 0 || Height <= 0) return;
+            if (Width <= 0 || Height <= 0 || (regionSize == Size && regionDpi == DeviceDpi)) return;
+            regionSize = Size;
+            regionDpi = DeviceDpi;
 
             // Match the 10 CSS-pixel outline while clipping the native WebView corners.
             int diameter = (20 * DeviceDpi + 48) / 96;
@@ -985,7 +1081,9 @@ namespace NoNoStandalone
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            UpdateWindowRegion();
+            // Changing the region while Win32 restores the window can interrupt its placement.
+            if (!preview && !compositorOwnsCorners && IsHandleCreated && !Disposing)
+                BeginInvoke((Action)UpdateWindowRegion);
             startupAnimation?.MoveTo(StartupCenter);
             if (windowReady) Post(new { evt = "window", maximized = WindowState == FormWindowState.Maximized });
             if (firstFrameReady && PanelIsVisible != stateTimer.Enabled) OnPanelVisibilityChanged();
@@ -1019,6 +1117,19 @@ namespace NoNoStandalone
 
         [DllImport("user32.dll")]
         private static extern bool ReleaseCapture();
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PanelRect
+        {
+            public int Left, Top, Right, Bottom;
+            public Rectangle Bounds => Rectangle.FromLTRB(Left, Top, Right, Bottom);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out PanelRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int message, IntPtr wParam, IntPtr lParam);
