@@ -32,28 +32,6 @@ namespace NoNoStandalone
                 return SelfTest.Run();
             }
 
-            if (HasFlag(args, "--codex-computer-self-test"))
-            {
-                try
-                {
-                    return CodexComputerIntegrationSelfTest.RunAsync().GetAwaiter().GetResult() ? 0 : 7;
-                }
-                catch (Exception ex)
-                {
-                    try
-                    {
-                        File.WriteAllText(
-                            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "NoNo-CodexComputer.selftest.log"),
-                            ex.ToString(),
-                            new UTF8Encoding(false));
-                    }
-                    catch
-                    {
-                    }
-                    return 8;
-                }
-            }
-
             if (HasFlag(args, "--screen-translation-self-test"))
             {
                 try
@@ -111,7 +89,7 @@ namespace NoNoStandalone
 
                 try
                 {
-                    DesktopNative.EnablePerMonitorDpiAwareness();
+                    WindowNative.EnablePerMonitorDpiAwareness();
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
                     Application.Run(new PetForm());
@@ -858,21 +836,9 @@ namespace NoNoStandalone
         private ToolStripMenuItem codexFollowMenuItem;
         private ToolStripMenuItem codexStateMenuItem;
         private ToolStripMenuItem petAppearanceMenuItem;
-        private ToolStripMenuItem voiceEnableMenuItem;
-        private ToolStripMenuItem voiceManualTalkMenuItem;
-        private ToolStripMenuItem voiceStateMenuItem;
-        private ToolStripMenuItem desktopAgentEnableMenuItem;
-        private ToolStripMenuItem desktopAgentViewMenuItem;
-        private ToolStripMenuItem desktopAgentOperateMenuItem;
-        private ToolStripMenuItem desktopAgentStopMenuItem;
-        private ToolStripMenuItem desktopAgentStateMenuItem;
         private ToolStripMenuItem screenTranslationMenuItem;
         private ToolStripMenuItem emptyRecycleBinMenuItem;
-        private readonly VoiceAssistantController voiceAssistant;
-        private readonly DesktopAgentCoordinator desktopAgent;
         private readonly ScreenTranslationCoordinator screenTranslation;
-        private LocalSpeechPlayer voiceSpeechPlayer;
-        private readonly VoiceCaptionForm voiceCaption;
         private static readonly int[] JumpFrameTopOffsets = new int[] { 17, 7, 0, 9, 18 };
         private const int AnimationTimerMinMs = 45;
         private const int AnimationTimerMaxMs = 250;
@@ -891,10 +857,6 @@ namespace NoNoStandalone
         private bool playOnceThenIdle;
         private bool mousePassthrough;
         private bool followCodexStatus;
-        private string lastVoiceRequestKey;
-        private DateTime lastVoiceRequestAtUtc;
-        private string pendingVoiceClarificationPrefix;
-        private DateTime pendingVoiceClarificationExpiresAtUtc;
         private Point dragCursor;
         private Point dragWindow;
         private Task emptyRecycleBinTask;
@@ -940,12 +902,6 @@ namespace NoNoStandalone
             trayIcon.Visible = true;
             trayIcon.DoubleClick += delegate { ShowPanel(); };
 
-            voiceAssistant = new VoiceAssistantController(this);
-            voiceAssistant.EventReceived += OnVoiceAssistantEvent;
-            desktopAgent = new DesktopAgentCoordinator(this);
-            desktopAgent.EventReceived += OnDesktopAgentEvent;
-            voiceCaption = new VoiceCaptionForm();
-
             timer = new Timer();
             timer.Interval = AnimationTimerInterval(state);
             timer.Tick += delegate
@@ -963,24 +919,7 @@ namespace NoNoStandalone
             MouseDown += OnMouseDown;
             MouseMove += OnMouseMove;
             MouseUp += OnMouseUp;
-            LocationChanged += delegate
-            {
-                if (voiceCaption != null && voiceCaption.Visible)
-                {
-                    voiceCaption.Reposition();
-                }
-            };
-            MouseDoubleClick += delegate
-            {
-                if (voiceAssistant.IsEnabled)
-                {
-                    StartManualVoiceCapture();
-                }
-                else
-                {
-                    Play("waving");
-                }
-            };
+            MouseDoubleClick += delegate { Play("waving"); };
             HotkeySettingsStore.SettingsChanged += delegate { RegisterConfiguredHotkeys(); };
             Shown += delegate
             {
@@ -988,7 +927,6 @@ namespace NoNoStandalone
                 Render();
                 timer.Start();
                 clipboardMonitorTimer.Start();
-                voiceAssistant.StartIfEnabled();
                 System.Threading.Tasks.Task warmup = screenTranslation.WarmUpAsync();
                 warmup.ContinueWith(
                     delegate(System.Threading.Tasks.Task completed) { GC.KeepAlive(completed.Exception); },
@@ -1023,18 +961,6 @@ namespace NoNoStandalone
                     timer.Dispose();
                 }
 
-                if (voiceAssistant != null)
-                {
-                    voiceAssistant.EventReceived -= OnVoiceAssistantEvent;
-                    voiceAssistant.Dispose();
-                }
-
-                if (desktopAgent != null)
-                {
-                    desktopAgent.EventReceived -= OnDesktopAgentEvent;
-                    desktopAgent.Dispose();
-                }
-
                 if (screenTranslation != null)
                 {
                     screenTranslation.StateChanged -= OnScreenTranslationStateChanged;
@@ -1042,16 +968,6 @@ namespace NoNoStandalone
                 }
 
                 ClipboardImageOcrService.Dispose();
-
-                if (voiceSpeechPlayer != null)
-                {
-                    voiceSpeechPlayer.Dispose();
-                }
-
-                if (voiceCaption != null)
-                {
-                    voiceCaption.Dispose();
-                }
 
                 ClearLayeredFrameCache();
                 atlas.Dispose();
@@ -1157,7 +1073,6 @@ namespace NoNoStandalone
             context.Opening += delegate
             {
                 UpdateSystemMenuChecks();
-                UpdateDesktopAgentMenuChecks();
                 UpdateScreenTranslationMenuChecks();
             };
             ToolStripMenuItem panel = StyledMenuItem("面板");
@@ -1218,77 +1133,6 @@ namespace NoNoStandalone
             codexMenu.DropDownItems.Add(codexStateMenuItem);
             context.Items.Add(codexMenu);
 
-            ToolStripMenuItem voiceMenu = StyledMenuItem("语音助手");
-            ConfigurePetMenu(voiceMenu.DropDown);
-            voiceEnableMenuItem = StyledMenuItem("启用本地语音唤醒");
-            voiceEnableMenuItem.Checked = VoiceSettingsStore.Load().Enabled;
-            voiceEnableMenuItem.Click += ToggleVoiceAssistant;
-            voiceMenu.DropDownItems.Add(voiceEnableMenuItem);
-            voiceManualTalkMenuItem = StyledMenuItem("现在说话");
-            voiceManualTalkMenuItem.Click += delegate { StartManualVoiceCapture(); };
-            voiceMenu.DropDownItems.Add(voiceManualTalkMenuItem);
-            ToolStripMenuItem clearVoiceHistory = StyledMenuItem("清空对话上下文");
-            clearVoiceHistory.Click += delegate
-            {
-                if (voiceAssistant != null)
-                {
-                    voiceAssistant.ClearHistory();
-                }
-            };
-            voiceMenu.DropDownItems.Add(clearVoiceHistory);
-            ToolStripMenuItem restartVoice = StyledMenuItem("重启本地语音服务");
-            restartVoice.Click += delegate
-            {
-                if (voiceAssistant != null)
-                {
-                    voiceAssistant.Restart();
-                }
-            };
-            voiceMenu.DropDownItems.Add(restartVoice);
-            voiceMenu.DropDownItems.Add(new ToolStripSeparator());
-            ToolStripMenuItem voiceSettings = StyledMenuItem("设置");
-            voiceSettings.Click += delegate { ShowPanel("voice"); };
-            voiceMenu.DropDownItems.Add(voiceSettings);
-            ToolStripMenuItem microphonePrivacy = StyledMenuItem("Windows 麦克风隐私设置");
-            microphonePrivacy.Click += delegate { OpenMicrophonePrivacySettings(); };
-            voiceMenu.DropDownItems.Add(microphonePrivacy);
-            voiceMenu.DropDownItems.Add(new ToolStripSeparator());
-            voiceStateMenuItem = StyledMenuItem("当前: 已关闭");
-            voiceStateMenuItem.Enabled = false;
-            voiceMenu.DropDownItems.Add(voiceStateMenuItem);
-            context.Items.Add(voiceMenu);
-
-            ToolStripMenuItem desktopAgentMenu = StyledMenuItem("电脑助手");
-            ConfigurePetMenu(desktopAgentMenu.DropDown);
-            DesktopAgentSettings initialAgentSettings = DesktopAgentSettingsStore.Load();
-            desktopAgentEnableMenuItem = StyledMenuItem("启用电脑助手");
-            desktopAgentEnableMenuItem.Checked = initialAgentSettings.Enabled;
-            desktopAgentEnableMenuItem.Click += ToggleDesktopAgent;
-            desktopAgentMenu.DropDownItems.Add(desktopAgentEnableMenuItem);
-            desktopAgentViewMenuItem = StyledMenuItem("查看整个屏幕");
-            desktopAgentViewMenuItem.Click += async delegate { await StartDesktopAgentViewAsync(); };
-            desktopAgentMenu.DropDownItems.Add(desktopAgentViewMenuItem);
-            desktopAgentOperateMenuItem = StyledMenuItem("操作电脑");
-            desktopAgentOperateMenuItem.Click += async delegate { await StartDesktopAgentTaskAsync(); };
-            desktopAgentMenu.DropDownItems.Add(desktopAgentOperateMenuItem);
-            desktopAgentStopMenuItem = StyledMenuItem("立即停止");
-            desktopAgentStopMenuItem.Click += delegate
-            {
-                if (desktopAgent != null)
-                {
-                    desktopAgent.Stop();
-                }
-            };
-            desktopAgentMenu.DropDownItems.Add(desktopAgentStopMenuItem);
-            desktopAgentMenu.DropDownItems.Add(new ToolStripSeparator());
-            ToolStripMenuItem desktopAgentSettings = StyledMenuItem("设置");
-            desktopAgentSettings.Click += delegate { ShowPanel("computer"); };
-            desktopAgentMenu.DropDownItems.Add(desktopAgentSettings);
-            desktopAgentMenu.DropDownItems.Add(new ToolStripSeparator());
-            desktopAgentStateMenuItem = StyledMenuItem("当前: 已关闭");
-            desktopAgentStateMenuItem.Enabled = false;
-            desktopAgentMenu.DropDownItems.Add(desktopAgentStateMenuItem);
-            context.Items.Add(desktopAgentMenu);
             context.Items.Add(new ToolStripSeparator());
 
             topMostMenuItem = ToggleItem("置顶", TopMost, ToggleTopMost);
@@ -1376,7 +1220,7 @@ namespace NoNoStandalone
             return item;
         }
 
-        private void ShowPanel(string assistant = null)
+        private void ShowPanel()
         {
             if (panelForm == null || panelForm.IsDisposed)
             {
@@ -1388,9 +1232,7 @@ namespace NoNoStandalone
                     enabled => SetCodexFollow(enabled, true),
                     () => petAppearance,
                     appearanceId => SetPetAppearance(PetAppearanceStore.Find(appearanceId), true),
-                    ToggleScreenTranslationAsync,
-                    voiceService: () => voiceAssistant, computerService: () => desktopAgent,
-                    voiceSaved: VoiceSettingsChanged, computerSaved: ComputerSettingsChanged);
+                    ToggleScreenTranslationAsync);
                 panelForm.FormClosed += delegate { panelForm = null; };
             }
 
@@ -1409,7 +1251,6 @@ namespace NoNoStandalone
             panelForm.TopMost = false;
             KeepFormInsideWorkingArea(panelForm, 12);
             if (panelForm.CanActivatePanel) panelForm.Activate();
-            if (assistant != null) panelForm.OpenAssistantSettings(assistant);
             Play("review", true);
         }
 
@@ -1502,13 +1343,6 @@ namespace NoNoStandalone
             else if (String.Equals(action, "failed", StringComparison.OrdinalIgnoreCase))
             {
                 Play("failed");
-            }
-            else if (String.Equals(action, "stop-agent", StringComparison.OrdinalIgnoreCase))
-            {
-                if (desktopAgent != null)
-                {
-                    desktopAgent.Stop();
-                }
             }
         }
 
@@ -1710,63 +1544,6 @@ namespace NoNoStandalone
             }
         }
 
-        private void ToggleVoiceAssistant(object sender, EventArgs e)
-        {
-            if (voiceAssistant == null)
-            {
-                return;
-            }
-
-            bool enable = !voiceAssistant.IsEnabled;
-            voiceAssistant.SetEnabled(enable);
-            UpdateVoiceMenuChecks();
-            if (!enable)
-            {
-                ResumeAnimationAfterVoice();
-            }
-        }
-
-        private void StartManualVoiceCapture()
-        {
-            if (voiceAssistant == null)
-            {
-                return;
-            }
-
-            if (!voiceAssistant.IsEnabled)
-            {
-                voiceAssistant.SetEnabled(true);
-            }
-
-            voiceAssistant.StartCapture();
-            UpdateVoiceMenuChecks();
-        }
-
-        private void VoiceSettingsChanged()
-        {
-            UpdateVoiceMenuChecks();
-            if (!voiceAssistant.IsEnabled) ResumeAnimationAfterVoice();
-        }
-
-        private void ToggleDesktopAgent(object sender, EventArgs e)
-        {
-            if (desktopAgent == null)
-            {
-                return;
-            }
-
-            DesktopAgentSettings updated = desktopAgent.Settings;
-            updated.Enabled = !updated.Enabled;
-            desktopAgent.ApplySettings(updated, desktopAgent.Secrets);
-            ComputerSettingsChanged();
-        }
-
-        private void ComputerSettingsChanged()
-        {
-            RestartVoiceForAgentRouting();
-            UpdateDesktopAgentMenuChecks();
-        }
-
         private async System.Threading.Tasks.Task ToggleScreenTranslationAsync()
         {
             if (screenTranslation == null)
@@ -1841,565 +1618,6 @@ namespace NoNoStandalone
             }
         }
 
-        private async System.Threading.Tasks.Task StartDesktopAgentViewAsync()
-        {
-            if (!EnsureDesktopAgentReady())
-            {
-                return;
-            }
-
-            string question = DesktopAgentPromptDialog.Show(this, "查看整个屏幕", "你想让诺诺查看或解释屏幕上的什么内容？");
-            if (question != null)
-            {
-                await desktopAgent.ReadScreenAsync(question, false);
-            }
-        }
-
-        private async System.Threading.Tasks.Task StartDesktopAgentTaskAsync()
-        {
-            if (!EnsureComputerAgentReady())
-            {
-                return;
-            }
-
-            string goal = DesktopAgentPromptDialog.Show(this, "操作电脑", "描述要完成的任务；简单操作会直接执行，复杂任务由本机 Codex 调用受控电脑工具。");
-            if (goal != null)
-            {
-                await desktopAgent.OperateComputerAsync(goal, false);
-            }
-        }
-
-        private bool EnsureDesktopAgentReady()
-        {
-            if (desktopAgent == null)
-            {
-                return false;
-            }
-
-            if (!desktopAgent.IsEnabled || String.IsNullOrWhiteSpace(desktopAgent.Secrets.PrimaryApiKey))
-            {
-                ShowPanel("computer");
-                return false;
-            }
-
-            return true;
-        }
-
-        private bool EnsureComputerAgentReady()
-        {
-            if (desktopAgent == null)
-            {
-                return false;
-            }
-
-            if (!desktopAgent.IsEnabled)
-            {
-                DesktopAgentSettings updated = desktopAgent.Settings;
-                updated.Enabled = true;
-                desktopAgent.ApplySettings(updated, desktopAgent.Secrets);
-                UpdateDesktopAgentMenuChecks();
-            }
-
-            return desktopAgent.IsEnabled;
-        }
-
-        private void RestartVoiceForAgentRouting()
-        {
-            if (voiceAssistant != null && voiceAssistant.IsEnabled)
-            {
-                voiceAssistant.Restart();
-            }
-        }
-
-        private void UpdateDesktopAgentMenuChecks()
-        {
-            bool enabled = desktopAgent != null
-                ? desktopAgent.IsEnabled
-                : DesktopAgentSettingsStore.Load().Enabled;
-            bool busy = desktopAgent != null && desktopAgent.IsBusy;
-            if (desktopAgentEnableMenuItem != null)
-            {
-                desktopAgentEnableMenuItem.Checked = enabled;
-            }
-
-            if (desktopAgentViewMenuItem != null)
-            {
-                desktopAgentViewMenuItem.Enabled = enabled && !busy;
-            }
-
-            if (desktopAgentOperateMenuItem != null)
-            {
-                desktopAgentOperateMenuItem.Enabled = enabled && !busy;
-            }
-
-            if (desktopAgentStopMenuItem != null)
-            {
-                desktopAgentStopMenuItem.Enabled = busy;
-            }
-
-            if (desktopAgentStateMenuItem != null)
-            {
-                string status = desktopAgent == null ? (enabled ? "就绪" : "已关闭") : desktopAgent.StatusText;
-                desktopAgentStateMenuItem.Text = "当前: " + status;
-            }
-            if (panelForm != null) panelForm.NotifyAssistantStatus();
-        }
-
-        private void OnDesktopAgentEvent(object sender, DesktopAgentEventArgs e)
-        {
-            UpdateDesktopAgentMenuChecks();
-            if (String.Equals(e.Type, "state", StringComparison.OrdinalIgnoreCase))
-            {
-                Play(DesktopAgentAnimationState(e.State));
-                return;
-            }
-
-            if (String.Equals(e.Type, "answer", StringComparison.OrdinalIgnoreCase) ||
-                String.Equals(e.Type, "approval", StringComparison.OrdinalIgnoreCase))
-            {
-                if (e.Speak)
-                {
-                    SpeakVoiceAnswer(e.Message);
-                }
-                else
-                {
-                    Play(String.Equals(e.Type, "approval", StringComparison.OrdinalIgnoreCase) ? "review" : "jumping", true);
-                    ShowVoiceCaption(e.Message, false);
-                }
-
-                return;
-            }
-
-            if (String.Equals(e.Type, "error", StringComparison.OrdinalIgnoreCase))
-            {
-                Play("failed");
-                ShowVoiceCaption(e.Message, true);
-                if (e.Speak)
-                {
-                    SpeakVoiceAnswer(e.Message);
-                }
-            }
-        }
-
-        private static string DesktopAgentAnimationState(string state)
-        {
-            switch (state)
-            {
-                case "observing":
-                case "planning":
-                case "acting":
-                    return "running";
-                case "verifying":
-                case "approval":
-                    return "review";
-                case "error":
-                    return "failed";
-                case "complete":
-                    return "jumping";
-                default:
-                    return "idle";
-            }
-        }
-
-        private void OpenMicrophonePrivacySettings()
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo("ms-settings:privacy-microphone") { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                ShowActionError("打开麦克风隐私设置失败", ex);
-            }
-        }
-
-        private void UpdateVoiceMenuChecks()
-        {
-            bool enabled = voiceAssistant != null
-                ? voiceAssistant.IsEnabled
-                : VoiceSettingsStore.Load().Enabled;
-            if (voiceEnableMenuItem != null)
-            {
-                voiceEnableMenuItem.Checked = enabled;
-            }
-
-            if (voiceManualTalkMenuItem != null)
-            {
-                voiceManualTalkMenuItem.Enabled = enabled;
-            }
-
-            if (voiceStateMenuItem != null)
-            {
-                string status = voiceAssistant == null ? (enabled ? "等待启动" : "已关闭") : voiceAssistant.StatusText;
-                voiceStateMenuItem.Text = "当前: " + status;
-            }
-            if (panelForm != null) panelForm.NotifyAssistantStatus();
-        }
-
-        private void OnVoiceAssistantEvent(object sender, VoiceAssistantEventArgs e)
-        {
-            UpdateVoiceMenuChecks();
-            if (String.Equals(e.Type, "state", StringComparison.OrdinalIgnoreCase))
-            {
-                Play(VoiceAnimationState(e.State));
-                return;
-            }
-
-            if (String.Equals(e.Type, "ready", StringComparison.OrdinalIgnoreCase))
-            {
-                Play("waiting");
-                return;
-            }
-
-            if (String.Equals(e.Type, "wake", StringComparison.OrdinalIgnoreCase))
-            {
-                ShowVoiceCaption("我在听。", false);
-                Play("waiting");
-                return;
-            }
-
-            if (String.Equals(e.Type, "question", StringComparison.OrdinalIgnoreCase))
-            {
-                VoiceAssistantSettings voiceSettings = voiceAssistant.Settings;
-                if (voiceSettings.CommandCaptionEnabled)
-                {
-                    ShowVoiceCaption("你：" + e.Text, false);
-                }
-
-                VoiceCommandRoute quickRoute = VoiceCommandRouter.Route(e.Text);
-                if (voiceSettings.CommandRoutingEnabled || quickRoute.Intent == VoiceIntentType.Control)
-                {
-                    Play("running");
-                    HandleVoiceCommand(e);
-                }
-
-                return;
-            }
-
-            if (String.Equals(e.Type, "answer", StringComparison.OrdinalIgnoreCase))
-            {
-                SpeakVoiceAnswer(e.Text);
-                return;
-            }
-
-            if (String.Equals(e.Type, "tts_error", StringComparison.OrdinalIgnoreCase))
-            {
-                SpeakVoiceFallback(e.Text);
-                return;
-            }
-
-            if (String.Equals(e.Type, "speech_finished", StringComparison.OrdinalIgnoreCase))
-            {
-                Play("waiting");
-                return;
-            }
-
-            if (String.Equals(e.Type, "warning", StringComparison.OrdinalIgnoreCase))
-            {
-                ShowVoiceCaption(e.Message, true);
-                return;
-            }
-
-            if (String.Equals(e.Type, "history_cleared", StringComparison.OrdinalIgnoreCase))
-            {
-                ShowVoiceCaption("对话上下文已清空。", false);
-                return;
-            }
-
-            if (String.Equals(e.Type, "error", StringComparison.OrdinalIgnoreCase))
-            {
-                Play("failed");
-                ShowVoiceCaption(e.Message, true);
-            }
-        }
-
-        private async void HandleVoiceCommand(VoiceAssistantEventArgs e)
-        {
-            try
-            {
-                string requestKey = String.IsNullOrWhiteSpace(e.RequestId)
-                    ? VoiceCommandRouter.Normalize(e.Text)
-                    : e.RequestId.Trim();
-                DateTime now = DateTime.UtcNow;
-                if (requestKey.Length > 0 && String.Equals(lastVoiceRequestKey, requestKey, StringComparison.Ordinal) &&
-                    (now - lastVoiceRequestAtUtc).TotalSeconds < 2)
-                {
-                    return;
-                }
-
-                lastVoiceRequestKey = requestKey;
-                lastVoiceRequestAtUtc = now;
-
-                Stopwatch routingStopwatch = Stopwatch.StartNew();
-                VoiceCommandRoute route = VoiceCommandRouter.Route(e.Text);
-                if (!String.IsNullOrWhiteSpace(pendingVoiceClarificationPrefix) &&
-                    now > pendingVoiceClarificationExpiresAtUtc)
-                {
-                    pendingVoiceClarificationPrefix = "";
-                    pendingVoiceClarificationExpiresAtUtc = DateTime.MinValue;
-                }
-
-                if (!String.IsNullOrWhiteSpace(pendingVoiceClarificationPrefix) &&
-                    now <= pendingVoiceClarificationExpiresAtUtc)
-                {
-                    if (route.Intent == VoiceIntentType.Control &&
-                        (route.Control == VoiceControlCommand.Reject || route.Control == VoiceControlCommand.Stop))
-                    {
-                        pendingVoiceClarificationPrefix = "";
-                        pendingVoiceClarificationExpiresAtUtc = DateTime.MinValue;
-                        if (route.Control == VoiceControlCommand.Reject)
-                        {
-                            SpeakVoiceAnswer("好的，已取消。" );
-                            return;
-                        }
-                    }
-                    else if (route.Intent == VoiceIntentType.Conversation && route.NormalizedText.Length <= 40)
-                    {
-                        string continuedGoal = pendingVoiceClarificationPrefix + route.NormalizedText;
-                        pendingVoiceClarificationPrefix = "";
-                        pendingVoiceClarificationExpiresAtUtc = DateTime.MinValue;
-                        route = VoiceCommandRouter.Route(continuedGoal);
-                        route.Goal = continuedGoal;
-                    }
-                    else if (route.Intent != VoiceIntentType.Clarify)
-                    {
-                        pendingVoiceClarificationPrefix = "";
-                        pendingVoiceClarificationExpiresAtUtc = DateTime.MinValue;
-                    }
-                }
-
-                AgentAuditLog.Write(
-                    "voice-route",
-                    "ms=" + routingStopwatch.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture) +
-                    "; intent=" + route.Intent +
-                    "; source=" + route.Source +
-                    "; confidence=" + route.Confidence.ToString("0.00", CultureInfo.InvariantCulture));
-                if (route.Intent == VoiceIntentType.PetAction)
-                {
-                    string answer = ExecuteLocalVoiceCommand(route.LocalCommand);
-                    SpeakVoiceAnswer(answer);
-                    return;
-                }
-
-                if (route.Intent == VoiceIntentType.Clarify)
-                {
-                    if (!String.IsNullOrWhiteSpace(route.ContinuationPrefix))
-                    {
-                        pendingVoiceClarificationPrefix = route.ContinuationPrefix;
-                        pendingVoiceClarificationExpiresAtUtc = DateTime.UtcNow.AddSeconds(20);
-                    }
-
-                    SpeakVoiceAnswer(String.IsNullOrWhiteSpace(route.ResponseText)
-                        ? "请把指令说得更具体一些。"
-                        : route.ResponseText);
-                    return;
-                }
-
-                if (route.Intent == VoiceIntentType.Conversation &&
-                    (desktopAgent == null || !desktopAgent.CanHandleVoice))
-                {
-                    if (!voiceAssistant.AskLocalConversation(route.Goal, e.RequestId))
-                    {
-                        SpeakVoiceAnswer("本地对话服务暂时不可用，请稍后重试。");
-                    }
-
-                    return;
-                }
-
-                if (route.Intent == VoiceIntentType.ScreenRead &&
-                    (desktopAgent == null || !desktopAgent.CanHandleVoice))
-                {
-                    SpeakVoiceAnswer("屏幕助手尚未启用，请先配置云端模型。");
-                    return;
-                }
-
-                if (route.Intent == VoiceIntentType.ComputerAction &&
-                    (desktopAgent == null || !desktopAgent.CanHandleComputerVoice))
-                {
-                    SpeakVoiceAnswer("电脑助手尚未启用。");
-                    return;
-                }
-
-                if (desktopAgent != null)
-                {
-                    await desktopAgent.HandleVoiceRouteAsync(route);
-                }
-            }
-            catch (Exception ex)
-            {
-                Play("failed");
-                ShowVoiceCaption("电脑助手处理失败：" + ex.Message, true);
-                SpeakVoiceAnswer("电脑助手处理失败：" + ex.Message);
-            }
-        }
-
-        private string ExecuteLocalVoiceCommand(VoiceLocalCommand command)
-        {
-            switch (command)
-            {
-                case VoiceLocalCommand.Idle:
-                    Play("idle");
-                    return "好的，我休息一下。";
-                case VoiceLocalCommand.Wave:
-                    Play("waving", true);
-                    return "你好。";
-                case VoiceLocalCommand.Jump:
-                    Play("jumping", true);
-                    return "好。";
-                case VoiceLocalCommand.ShowDesktop:
-                    ShowDesktop();
-                    return "已经回到桌面。";
-                case VoiceLocalCommand.ShowPanel:
-                    ShowPanel();
-                    return "面板已经打开。";
-                case VoiceLocalCommand.ShowQuickLauncher:
-                    ShowQuickLauncher();
-                    return "快速直达已经打开。";
-                case VoiceLocalCommand.OpenNotepad:
-                    OpenTrustedLocalTarget("notepad.exe");
-                    return "记事本已经打开。";
-                case VoiceLocalCommand.OpenCalculator:
-                    OpenTrustedLocalTarget("calc.exe");
-                    return "计算器已经打开。";
-                case VoiceLocalCommand.OpenFileExplorer:
-                    OpenTrustedLocalTarget("explorer.exe");
-                    return "文件资源管理器已经打开。";
-                case VoiceLocalCommand.OpenWindowsSettings:
-                    OpenTrustedLocalTarget("ms-settings:");
-                    return "系统设置已经打开。";
-                default:
-                    throw new InvalidOperationException("不支持的本地语音指令。");
-            }
-        }
-
-        private static void OpenTrustedLocalTarget(string target)
-        {
-            ProcessStartInfo startInfo = new ProcessStartInfo();
-            startInfo.FileName = target;
-            startInfo.UseShellExecute = true;
-            Process.Start(startInfo);
-        }
-
-        private void SpeakVoiceAnswer(string text)
-        {
-            if (String.IsNullOrWhiteSpace(text))
-            {
-                if (voiceAssistant != null)
-                {
-                    voiceAssistant.NotifySpeechDone();
-                }
-                return;
-            }
-
-            VoiceAssistantSettings settings = voiceAssistant.Settings;
-            Play("review");
-            ShowVoiceCaption(text, false);
-            if (!voiceAssistant.Speak(text, settings.TtsRate))
-            {
-                SpeakVoiceFallback(text);
-            }
-        }
-
-        private void SpeakVoiceFallback(string text)
-        {
-            if (String.IsNullOrWhiteSpace(text))
-            {
-                if (voiceAssistant != null)
-                {
-                    voiceAssistant.NotifySpeechDone();
-                }
-                return;
-            }
-
-            VoiceAssistantSettings settings = voiceAssistant.Settings;
-            voiceAssistant.NotifySpeechStarted();
-            if (voiceSpeechPlayer == null)
-            {
-                try
-                {
-                    voiceSpeechPlayer = new LocalSpeechPlayer();
-                }
-                catch (Exception ex)
-                {
-                    voiceAssistant.NotifySpeechDone();
-                    ShowVoiceCaption(ex.Message, true);
-                    Play("failed");
-                    return;
-                }
-            }
-
-            voiceSpeechPlayer.Speak(text, settings.TtsRate, delegate(Exception error)
-            {
-                if (voiceAssistant != null)
-                {
-                    voiceAssistant.NotifySpeechDone();
-                }
-
-                if (error != null && !IsDisposed && IsHandleCreated)
-                {
-                    try
-                    {
-                        BeginInvoke((MethodInvoker)delegate
-                        {
-                            if (!IsDisposed)
-                            {
-                                ShowVoiceCaption("系统语音朗读失败：" + error.Message, true);
-                                Play("failed");
-                            }
-                        });
-                    }
-                    catch (InvalidOperationException)
-                    {
-                    }
-                }
-            });
-        }
-
-        private void ShowVoiceCaption(string text, bool error)
-        {
-            if (voiceCaption == null || voiceCaption.IsDisposed || String.IsNullOrWhiteSpace(text))
-            {
-                return;
-            }
-
-            int seconds = voiceAssistant == null ? 12 : voiceAssistant.Settings.CaptionSeconds;
-            voiceCaption.ShowCaption(this, text, seconds, error);
-        }
-
-        private void ResumeAnimationAfterVoice()
-        {
-            if (followCodexStatus)
-            {
-                TickCodexMonitor(true);
-            }
-            else
-            {
-                Play("idle");
-            }
-        }
-
-        private static string VoiceAnimationState(string voiceState)
-        {
-            switch (voiceState)
-            {
-                case "loading":
-                case "transcribing":
-                case "thinking":
-                    return "running";
-                case "speaking":
-                    return "review";
-                case "error":
-                    return "failed";
-                case "stopped":
-                    return "idle";
-                case "listening_wake":
-                case "listening_command":
-                case "listening_followup":
-                default:
-                    return "waiting";
-            }
-        }
-
         private void ToggleCodexFollow(object sender, EventArgs e)
         {
             ToolStripMenuItem item = (ToolStripMenuItem)sender;
@@ -2470,11 +1688,6 @@ namespace NoNoStandalone
         {
             UpdateCodexStatusMenu(snapshot);
             if (!followCodexStatus)
-            {
-                return;
-            }
-
-            if (voiceAssistant != null && voiceAssistant.IsAnimationActive)
             {
                 return;
             }
@@ -2555,8 +1768,6 @@ namespace NoNoStandalone
             {
                 trayMousePassthroughMenuItem.Checked = mousePassthrough;
             }
-
-            UpdateVoiceMenuChecks();
 
             UpdatePetAppearanceMenuChecks();
             UpdateCodexStatusMenu(codexMonitor.Current);
@@ -9790,7 +9001,6 @@ $result.Text";
                 new HotkeyDefinition(QuickLaunchAction, "快速直达", QuickLaunchDefaultGesture, "弹出小窗口，输入关键词、网址、路径或命令后回车直达。", true),
                 new HotkeyDefinition("show-desktop", "回桌面", "Ctrl+Alt+D", "最小化所有窗口，直接回到桌面。", true),
                 new HotkeyDefinition("toggle-passthrough", "鼠标穿透", "Ctrl+Alt+P", "切换桌宠鼠标穿透。", false),
-                new HotkeyDefinition("stop-agent", "停止屏幕助手", "Ctrl+Alt+Escape", "立即停止当前屏幕查看或电脑操作任务。", true),
                 new HotkeyDefinition("idle", "待机状态", "Ctrl+Alt+I", "切换到待机动画。", false),
                 new HotkeyDefinition("running", "运行状态", "Ctrl+Alt+R", "切换到运行中动画。", false),
                 new HotkeyDefinition("waiting", "等待状态", "Ctrl+Alt+W", "切换到等待动画。", false),
@@ -12397,16 +11607,6 @@ $result.Text";
                 }
 
                 atlas.GetState(snapshot.StateId);
-
-                if (!DesktopAgentSelfTest.Run())
-                {
-                    return 5;
-                }
-
-                if (!VoiceCommandRouter.RunSelfTest())
-                {
-                    return 6;
-                }
 
                 if (!ScreenTranslationSelfTest.RunLightweight())
                 {

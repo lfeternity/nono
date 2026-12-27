@@ -9,13 +9,17 @@ let currentColor = "";
 let animationUntil = 0;
 let refreshingClips = false;
 let metricsTimer;
+let memoryRanking;
+let memoryLoading = false;
+let memoryError = "";
+let endingMemoryProcess = false;
 const sampleDispatch = dispatch;
 const samplePlayPet = playPet;
 
 const keyActions = {
   "hot-panel":"show-panel", "hot-quick":"quick-launch", "hot-translate":"screen-translation",
   "hot-icons":"toggle-desktop-icons", "hot-taskbar":"toggle-taskbar", "hot-recycle":"empty-recycle-bin",
-  "hot-desktop":"show-desktop", "hot-click":"toggle-passthrough", "hot-stop":"stop-agent",
+  "hot-desktop":"show-desktop", "hot-click":"toggle-passthrough",
   "hot-idle":"idle", "hot-running":"running", "hot-waiting":"waiting", "hot-review":"review", "hot-failed":"failed",
 };
 
@@ -39,19 +43,18 @@ webView.addEventListener("message",event => {
     if (error) task.reject(new Error(error));
     else task.resolve(result);
   }
-  if (evt === "assistant-route") openAssistantCard(event.data.target);
-  if (evt === "assistant-status") updateAssistantStatus(event.data);
   if (evt === "codex") updateCodex(state);
   if (evt === "clipboard") refreshClips();
   if (evt === "appearance") {
     window.nonoLive.systemDark = dark;
-    if (theme === "system") { applyTheme(); if (!isAssistantPage()) render(true); }
+    if (theme === "system") { applyTheme(); render(true); }
   }
   if (evt === "window") document.body.classList.toggle("max-window",maximized);
   if (evt === "panel-visibility") {
     if (event.data.visible && metricsTimer === undefined) {
       metricsTimer = setInterval(refreshMetrics,2500);
       refreshMetrics();
+      refreshMemoryRanking();
     } else if (!event.data.visible) {
       clearInterval(metricsTimer);
       metricsTimer = undefined;
@@ -59,158 +62,6 @@ webView.addEventListener("message",event => {
   }
 });
 
-
-let assistantSettings = null;
-let assistantLoadError = "";
-let assistantTarget = null;
-let assistantVisit = 0;
-let onAssistantPage = false;
-
-function isAssistantPage() {
-  const {page,sub} = route();
-  return page === "settings" && sub === "assistants";
-}
-
-function focusAssistantCard() {
-  if (!assistantTarget) return;
-  const card = document.getElementById("assistant-"+assistantTarget);
-  if (!card) return;
-  assistantTarget = null;
-  card.focus({preventScroll:true});
-  card.scrollIntoView({block:"nearest"});
-}
-
-function openAssistantCard(target) {
-  if (target !== "voice" && target !== "computer") return;
-  assistantTarget = target;
-  if (isAssistantPage()) focusAssistantCard();
-  else go("settings/assistants");
-}
-
-async function updateAssistantPage() {
-  if (isAssistantPage() === onAssistantPage) return;
-  onAssistantPage = isAssistantPage();
-  const visit = ++assistantVisit;
-  assistantSettings = null;
-  assistantLoadError = "";
-  if (!onAssistantPage) {
-    await request("assistant-settings",{action:"computer-discard"});
-    return;
-  }
-  try {
-    const data = await request("assistant-settings",{action:"read"});
-    if (visit !== assistantVisit) return;
-    assistantSettings = data;
-  } catch (error) {
-    if (visit !== assistantVisit) return;
-    assistantLoadError = error.message;
-  }
-  if (isAssistantPage()) {
-    render(true);
-    focusAssistantCard();
-  }
-}
-
-function updateAssistantStatus(message) {
-  if (!assistantSettings || !isAssistantPage()) return;
-  for (const kind of ["voice","computer"]) {
-    const data = assistantSettings[kind];
-    data.status = message[kind+"Status"];
-    data.enabled = message[kind+"Enabled"];
-    const form = main.querySelector(`[data-assistant="${kind}"]`);
-    if (!form) continue;
-    const enabled = form.elements.enabled;
-    const dirty = enabled.checked !== enabled.defaultChecked;
-    const checked = enabled.checked;
-    enabled.defaultChecked = data.enabled;
-    enabled.checked = dirty ? checked : data.enabled;
-    form.querySelector("[data-assistant-status]").textContent = (kind === "voice" ? "语音状态：" : "当前状态：")+data.status;
-  }
-}
-
-function assistantPayload(form) {
-  return Object.fromEntries([...form.querySelectorAll("[name]")].map(field =>
-    [field.name,field.type === "checkbox" ? field.checked : field.value]));
-}
-
-function replaceAssistantCard(form, editing = false) {
-  const kind = form.dataset.assistant;
-  const card = form.closest(".card");
-  const expanded = form.querySelector("details").open;
-  const scroll = main.scrollTop;
-  card.outerHTML = assistantCard(kind,editing);
-  const replacement = document.getElementById("assistant-"+kind);
-  replacement.querySelector("details").open = expanded;
-  main.scrollTop = scroll;
-  const target = replacement.querySelector(editing ? '[name="enabled"]' : "[data-assistant-edit]");
-  target.focus({preventScroll:true});
-  target.scrollIntoView({block:"nearest"});
-}
-
-async function assistantAction(form,action,slot) {
-  if (form.dataset.busy) return;
-  const kind = form.dataset.assistant;
-  const config = assistantSettings;
-  const visit = assistantVisit;
-  const feedback = form.querySelector(".assistant-feedback");
-  const buttons = [...form.querySelectorAll("button")];
-  form.dataset.busy = "true";
-  buttons.forEach(button => button.disabled = true);
-  feedback.textContent = action === "test" ? "正在连接…" : "";
-  try {
-    const result = await request("assistant-settings",{action:kind+"-"+action,slot,...assistantPayload(form)});
-    if (!form.isConnected || assistantVisit !== visit) return;
-    if (action === "test") {
-      feedback.textContent = "连接和模型响应正常";
-    } else if (action === "key") {
-      if (!result.changed) return;
-      const button = form.querySelector(`[data-key-slot="${slot}"]`);
-      button.textContent = result.configured ? "更换密钥" : "填写密钥";
-      form.querySelector(`[data-key-state="${slot}"]`).textContent = result.configured ? "待保存" : "待清除";
-    } else {
-      if (result) config[kind] = result;
-      replaceAssistantCard(form);
-      if (action === "save") showToast("已保存"+(kind === "voice" ? "语音助手" : "电脑助手")+"设置");
-    }
-  } catch(error) {
-    feedback.textContent = error.message;
-  } finally {
-    delete form.dataset.busy;
-    buttons.forEach(button => button.disabled = false);
-  }
-}
-
-main.addEventListener("submit",event => {
-  const form = event.target;
-  if (!form.matches("[data-assistant]")) return;
-  event.preventDefault();
-  if (form.hasAttribute("data-editing")) assistantAction(form,"save");
-});
-
-main.addEventListener("invalid",event => {
-  const details = event.target.closest(".assistant-advanced");
-  if (details) details.open = true;
-},true);
-
-main.addEventListener("click",event => {
-  const button = event.target.closest("[data-assistant-edit],[data-assistant-cancel],[data-assistant-test],[data-key-slot]");
-  if (!button) return;
-  const form = button.closest("[data-assistant]");
-  if (button.hasAttribute("data-assistant-edit")) {
-    replaceAssistantCard(form,true);
-  } else if (button.hasAttribute("data-assistant-cancel")) {
-    if (form.dataset.assistant === "computer") assistantAction(form,"discard");
-    else replaceAssistantCard(form);
-  } else if (button.hasAttribute("data-assistant-test")) {
-    assistantAction(form,"test");
-  } else {
-    assistantAction(form,"key",button.dataset.keySlot);
-  }
-});
-
-window.addEventListener("hashchange",() => {
-  updateAssistantPage().catch(report);
-});
 
 function updateCodex(value) {
   if (!Object.hasOwn(petStates,value) || value === codexState) return;
@@ -325,6 +176,55 @@ async function queryPort(key) {
   } catch(error) { report(error); }
 }
 
+function memoryRows() {
+  if (memoryError)
+    return `<div class="list-row"><span class="muted">${esc(memoryError)}</span></div>`;
+  if (!memoryRanking)
+    return '<div class="list-row"><span class="soft">正在读取进程…</span></div>';
+  if (!memoryRanking.length)
+    return '<div class="list-row"><span class="soft">没有可显示的进程。</span></div>';
+  return `<ol class="memory-rank-list" aria-label="内存占用前 15 名" tabindex="0" role="list">${memoryRanking.map((item,index) => {
+    const amount = item.bytes >= 1073741824 ?
+      (item.bytes / 1073741824).toFixed(2) + " GB" : (item.bytes / 1048576).toFixed(1) + " MB";
+    const name = esc(item.name);
+    const button = item.canEnd ?
+      `<button type="button" class="btn negative" data-action="memory:end:${item.pid}" aria-label="结束 ${name}（PID ${item.pid}）">结束进程</button>` :
+      '<button type="button" class="btn negative" disabled title="受保护或无法验证进程">结束进程</button>';
+    return `<li class="list-row"><span class="mono soft memory-rank-number">${index+1}</span>
+      <div class="row-main"><b title="${name}">${name}</b><small>PID ${item.pid}</small></div>
+      <span class="mono memory-rank-value">${amount}</span>${button}</li>`;
+  }).join("")}</ol>`;
+}
+
+async function refreshMemoryRanking() {
+  if (metricsTimer === undefined || route().page !== "toolbox" || memoryLoading || endingMemoryProcess) return;
+  memoryLoading = true;
+  try {
+    memoryRanking = await request("memory-ranking");
+    memoryError = "";
+  } catch (error) {
+    memoryRanking = undefined;
+    memoryError = "读取进程失败，请刷新重试。";
+    report(error);
+  } finally {
+    memoryLoading = false;
+    const container = document.getElementById("memory-ranking");
+    if (container) {
+      const previous = container.querySelector(".memory-rank-list");
+      const scrollTop = previous?.scrollTop ?? 0;
+      const focused = container.contains(document.activeElement) ? document.activeElement : null;
+      container.innerHTML = memoryRows();
+      const list = container.querySelector(".memory-rank-list");
+      if (list) list.scrollTop = scrollTop;
+      if (focused && !dialog.open) {
+        const replacement = [...container.querySelectorAll("[data-action]")]
+          .find(button => button.dataset.action === focused.dataset.action);
+        (replacement || list || main).focus({preventScroll:true});
+      }
+    }
+  }
+}
+
 function metricRows() {
   const row = (glyph,title,value,subtitle) => [glyph,title,Number.isFinite(value) ? Math.round(value)+"%" : "—",esc(subtitle),value ?? 0];
   return [
@@ -348,14 +248,12 @@ function takeClipIndex() {
 }
 
 window.nonoLive = {
-  assistantConfig: kind => assistantSettings?.[kind],
-  assistantError: () => assistantLoadError,
   async changeNotes(action,payload) {
     const value = await request("notes",{action,...payload});
     loadNotes(value);
     return value;
   },
-  systemDark:false, saveTheme, queryPort, editKey:nativeEditKey, takeClipIndex, recentClipboard, metrics:metricRows, portRows,
+  systemDark:false, saveTheme, queryPort, editKey:nativeEditKey, takeClipIndex, recentClipboard, metrics:metricRows, portRows, memoryRows,
   swatch:() => `<span class="sample-swatch" style="background:${currentColor}"></span><strong class="mono">${currentColor}</strong>`,
 };
 
@@ -368,11 +266,7 @@ async function runNativeAction(name) {
   const {page,sub} = route();
   if (group === "window") return request("window",{action:verb});
   if (name === "toggle-theme" || group === "theme") {
-    if (isAssistantPage()) {
-      theme = group === "theme" ? verb : document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      applyTheme();
-      renderFrame(page);
-    } else sampleDispatch(name);
+    sampleDispatch(name);
     return saveTheme();
   }
   if (group === "skin") {
@@ -449,6 +343,27 @@ async function runNativeAction(name) {
     else go("toolbox");
     return showToast("已拾取 "+value);
   }
+  if (group === "memory" && page === "toolbox") {
+    if (verb === "refresh") return refreshMemoryRanking();
+    if (verb === "end" && !memoryLoading && !endingMemoryProcess) {
+      const item = memoryRanking?.find(row => row.pid === Number(value) && row.canEnd);
+      if (!item) return;
+      nativeConfirm("结束进程",`结束 ${item.name}（PID ${item.pid}）会中断正在执行的工作，未保存的更改可能丢失。`,"结束进程",async () => {
+        endingMemoryProcess = true;
+        try {
+          await request("end-memory-process",{pid:item.pid,instance:item.instance});
+          showToast("进程已结束");
+        } catch (error) {
+          report(error);
+        } finally {
+          endingMemoryProcess = false;
+          await refreshMemoryRanking();
+        }
+      });
+      dialog.querySelector('.dialog-footer [data-action="dialog:close"]')?.focus();
+      return;
+    }
+  }
   if (group === "port" && verb === "end") {
     const pid = Number(value);
     const item = portResult?.rows.find(row => row.pid === pid);
@@ -523,10 +438,8 @@ request("init").then(state => {
   translation = state.translation;
   applyTheme();
   main.hidden = false;
-  if (state.assistant) openAssistantCard(state.assistant);
   render();
   notifyFirstFrame();
-  updateAssistantPage().catch(report);
 }).catch(error => {
   entries.links = [];
   entries.apps = [];
@@ -544,3 +457,4 @@ request("init").then(state => {
 });
 
 window.addEventListener("hashchange",refreshMetrics);
+window.addEventListener("hashchange",refreshMemoryRanking);

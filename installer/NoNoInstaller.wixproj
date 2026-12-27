@@ -10,7 +10,7 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <DefineConstants>ProductVersion=$(ProductVersion);AppDir=$(AppDir);DistDir=$(MSBuildProjectDirectory)\..\dist;VoiceDir=$(MSBuildProjectDirectory)\..\voice;SourceDir=$(MSBuildProjectDirectory)\..</DefineConstants>
+    <DefineConstants>ProductVersion=$(ProductVersion);AppDir=$(AppDir);DistDir=$(MSBuildProjectDirectory)\..\dist;SourceDir=$(MSBuildProjectDirectory)\..</DefineConstants>
     <Cultures>zh-CN</Cultures>
     <!-- ICE91 is expected: this package is intentionally per-user only. -->
     <SuppressIces>ICE91</SuppressIces>

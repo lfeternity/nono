@@ -1,9 +1,5 @@
 # Root planning documentation intentionally kept local.
-/CODEX_COMPUTER_CONTROL_PLAN.md
-/DESKTOP_AGENT_PLAN.md
 /PRODUCT.md
-/VOICE_ASSISTANT_PLAN.md
-/VOICE_SCREEN_ASSISTANT_PLAN.md
 
 # Local Codex/agent workspace configuration.
 /.agents/
@@ -59,9 +55,6 @@ node_modules/
 .next/
 
 # Runtime data, downloaded models, and logs.
-/voice/cache/
-/voice/models/
-/voice/ollama/
 *.log
 *.tmp
 *.temp

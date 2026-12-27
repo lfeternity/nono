@@ -18,8 +18,6 @@
 - .NET Framework 4.8 参考程序集
 - PowerShell
 
-语音功能还需要 Python 3.13 和 Windows Python Launcher（`py.exe`）。
-
 ## 提交流程
 
 1. Fork 仓库并从 `main` 创建功能分支。
@@ -36,7 +34,7 @@
 dotnet build .\standalone\NoNoStandalone.csproj -c Release
 ```
 
-构建 MSI 安装包：
+构建 Windows 一键安装包：
 
 ```powershell
 .\installer\build.ps1
@@ -48,23 +46,17 @@ dotnet build .\standalone\NoNoStandalone.csproj -c Release
 .\standalone\bin\Release\net48\NoNo-Standalone.exe --self-test
 ```
 
-运行语音协议自检：
+区域翻译或 OCR 改动还应运行：
 
 ```powershell
-.\voice\.venv\Scripts\python.exe .\voice\voice_service.py --self-test
-```
-
-如果改动涉及电脑助手，还应运行：
-
-```powershell
-.\standalone\bin\Release\net48\NoNo-Standalone.exe --codex-computer-self-test
+.\standalone\bin\Release\net48\NoNo-Standalone.exe --screen-translation-self-test
+.\standalone\bin\Release\net48\NoNo-Standalone.exe --clipboard-ocr-self-test
 ```
 
 ## 代码与资源要求
 
 - 保持现有项目结构和 Windows 原生交互习惯。
-- 新增电脑操作必须有明确边界、风险判断和可验证结果。
-- 不得绕过安全策略、确认流程、凭据保护或紧急停止机制。
+- 不得绕过区域翻译的凭据保护或隐私过滤。
 - 精灵图资源应保持 `1536 x 1872` 总尺寸和 `192 x 208` 单元格布局。
 - 新增第三方代码、字体、模型或图片时，必须确认许可证允许再分发，并保留必要的版权声明。
 

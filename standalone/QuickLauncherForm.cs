@@ -269,7 +269,7 @@ namespace NoNoStandalone
         private void ApplySize(Rectangle workingArea)
         {
             // WinForms DeviceDpi can report 96 while WebView2 uses the monitor's DPI.
-            double scale = DesktopNative.GetDpiScale(Handle);
+            double scale = WindowNative.GetDpiScale(Handle);
             ClientSize = new Size(Math.Min(workingArea.Width, (int)Math.Ceiling(LogicalWidth * scale)),
                 Math.Min(workingArea.Height, (int)Math.Ceiling(logicalHeight * scale)));
             UpdateWindowRegion();
@@ -292,7 +292,7 @@ namespace NoNoStandalone
         private void UpdateWindowRegion()
         {
             if (!IsHandleCreated || Width <= 0 || Height <= 0) return;
-            int radius = (int)Math.Round(18 * DesktopNative.GetDpiScale(Handle));
+            int radius = (int)Math.Round(18 * WindowNative.GetDpiScale(Handle));
             using (var rounded = NoNoPanelForm.RoundedRect(ClientRectangle, radius))
                 Region = new Region(rounded);
         }

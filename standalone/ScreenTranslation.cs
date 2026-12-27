@@ -297,15 +297,15 @@ namespace NoNoStandalone
                 return;
             }
 
-            IntPtr window = DesktopNative.GetForegroundWindow();
-            if (window == IntPtr.Zero || !DesktopNative.IsWindow(window) || !DesktopNative.IsWindowVisible(window))
+            IntPtr window = WindowNative.GetForegroundWindow();
+            if (window == IntPtr.Zero || !WindowNative.IsWindow(window) || !WindowNative.IsWindowVisible(window))
             {
                 return;
             }
 
-            window = DesktopNative.GetAncestor(window, DesktopNative.GaRoot);
+            window = WindowNative.GetAncestor(window, WindowNative.GaRoot);
             int processId;
-            DesktopNative.GetWindowThreadProcessId(window, out processId);
+            WindowNative.GetWindowThreadProcessId(window, out processId);
             if (processId != ownerProcessId)
             {
                 lastWindow = window;
@@ -665,24 +665,30 @@ ConvertTo-Json -InputObject @($items) -Compress";
 
     internal static class ScreenUiTextExtractor
     {
+        private static readonly string[] BlockedProcesses =
+        {
+            "CredentialUIBroker", "CredentialUIBroker.exe", "PasswordVault", "KeePass", "KeePassXC",
+            "1Password", "Bitwarden", "NordPass", "LastPass", "Dashlane"
+        };
+
         public static List<ScreenTextBlock> Extract(
             IntPtr window,
             Rectangle absoluteSelection,
             CancellationToken cancellationToken)
         {
             List<ScreenTextBlock> blocks = new List<ScreenTextBlock>();
-            if (window == IntPtr.Zero || !DesktopNative.IsWindow(window))
+            if (window == IntPtr.Zero || !WindowNative.IsWindow(window))
             {
                 return blocks;
             }
 
             int processId;
-            DesktopNative.GetWindowThreadProcessId(window, out processId);
+            WindowNative.GetWindowThreadProcessId(window, out processId);
             try
             {
                 using (Process process = Process.GetProcessById(processId))
                 {
-                    if (PrivacyRedactor.IsBlockedProcess(process.ProcessName))
+                    if (BlockedProcesses.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
                     {
                         return blocks;
                     }
@@ -752,6 +758,12 @@ ConvertTo-Json -InputObject @($items) -Compress";
 
     internal static class ScreenTextMerger
     {
+        private static readonly string[] CredentialSignals = new string[]
+        {
+            "密码", "口令", "验证码", "密钥", "令牌", "凭据", "助记词", "私钥",
+            "password", "passcode", "otp", "secret", "token", "credential", "seed phrase", "private key"
+        };
+
         public static List<ScreenTextBlock> Merge(
             List<ScreenTextBlock> ocr,
             List<ScreenTextBlock> uia,
@@ -1171,7 +1183,7 @@ ConvertTo-Json -InputObject @($items) -Compress";
 
         private static bool IsSafeText(string text)
         {
-            if (String.IsNullOrWhiteSpace(text) || CodexComputerSafety.ContainsCredentialSignal(text))
+            if (String.IsNullOrWhiteSpace(text) || CredentialSignals.Any(signal => text.IndexOf(signal, StringComparison.OrdinalIgnoreCase) >= 0))
             {
                 return false;
             }
@@ -2217,6 +2229,12 @@ ConvertTo-Json -InputObject @($items) -Compress";
                 ScreenTextMerger.ShouldTranslate("Hello world", "简体中文") &&
                 !ScreenTextMerger.ShouldTranslate("你好世界", "简体中文") &&
                 !ScreenTextMerger.ShouldTranslate("https://example.com", "简体中文") &&
+                ScreenTextMerger.Merge(
+                    new List<ScreenTextBlock>
+                    {
+                        new ScreenTextBlock { Text = "PASSWORD reset", Confidence = 0.9F },
+                        new ScreenTextBlock { Text = "验证码 123456", Confidence = 0.9F }
+                    }, new List<ScreenTextBlock>(), new Rectangle(0, 0, 500, 200), 0.58F).Count == 0 &&
                 mergedParagraphs.Count == 1 &&
                 mergedParagraphs[0].Text == "The final revision keeps the reveal for chapter six." &&
                 fragmentedLine.Count == 1 &&

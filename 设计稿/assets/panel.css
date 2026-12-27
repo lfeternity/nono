@@ -161,6 +161,14 @@ kbd { font-family:var(--mono); border:1px solid var(--line-strong); border-radiu
 .row-main b { font-size:12px; font-weight:650 }
 .row-main small { font-size:10.5px; color:var(--soft); margin-top:3px }
 .list-row .square { width:29px; min-height:29px; background:transparent }
+.memory-rank-caption { margin:8px 14px; font-size:11px }
+.memory-rank-list { max-height:min(38vh,360px); margin:0; padding:0; overflow:auto; list-style:none }
+.memory-rank-list .list-row { gap:7px; padding-inline:10px }
+.memory-rank-number { width:2ch; flex:none; text-align:right }
+.memory-rank-value { flex:none; white-space:nowrap; font-size:11px }
+.memory-rank-list .btn { flex:none; white-space:nowrap; padding-inline:7px }
+.memory-rank-list .btn:disabled { opacity:.45; cursor:default }
+.memory-rank-list .btn .icon { display:none }
 .mono { font-family:var(--mono); font-weight:400 }
 .muted { color:var(--muted) }
 .soft { color:var(--soft) }
@@ -402,15 +410,3 @@ textarea.field { height:112px; min-height:70px; padding:8px 10px; resize:vertica
 
 #main:focus { outline:none }
 
-.assistant-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
-.assistant-form,.assistant-advanced > div { display:grid; gap:12px }
-.assistant-form .actions { justify-content:flex-end }
-.assistant-status,.assistant-key,.assistant-check { display:flex; align-items:center; gap:8px }
-.assistant-status,.assistant-key { justify-content:space-between; flex-wrap:wrap }
-.assistant-check input { accent-color:var(--accent) }
-.assistant-advanced { border-top:1px solid var(--line); padding-top:10px }
-.assistant-advanced summary { cursor:pointer; width:fit-content; color:var(--muted) }
-.assistant-advanced > div { margin-top:12px }
-.assistant-feedback:empty { display:none }
-.assistant-feedback { color:var(--muted); overflow-wrap:anywhere }
-@media (max-width: 900px) { .assistant-grid { grid-template-columns:minmax(0,1fr) } }

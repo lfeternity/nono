@@ -44,7 +44,7 @@ OCR 模型和运行时均可免费本地使用。PaddleOCR、Paddle Inference、
 - 翻译 DRM 视频、受保护画面或独占全屏应用；
 - OCR 手写文字、复杂公式和任意角度旋转文字；
 - 将截图交给视觉大模型识别；
-- 将 OCR 或翻译能力接入电脑助手的操作授权链路。
+- 用 OCR 结果触发桌面操作。
 
 框选翻译是一次性、只读的用户主动操作。底层画面发生变化后，不继续显示可能错位的译文。
 
@@ -133,7 +133,7 @@ Idle
 
 ### 5.2 ForegroundWindowTracker
 
-现有 `DesktopObserver` 已每 250ms 记录最近的外部前台窗口。应将这部分提取为可复用组件，不应为了翻译启动完整电脑助手。
+使用区域翻译自己的 `ExternalForegroundWindowTracker` 记录最近的外部前台窗口。
 
 需要记录：
 
@@ -434,7 +434,7 @@ provider + model/version + sourceLanguage + targetLanguage
 | 会话内缓存 | 开启 |
 | 复制时保留换行 | 开启 |
 
-API 地址必须限制为 HTTPS，只有显式配置的本机回环地址可以使用 HTTP。翻译配置不得直接复用电脑助手的默认第三方中转地址和密钥，避免无意中把屏幕文字发送给另一个用途的服务。
+API 地址必须限制为 HTTPS，只有显式配置的本机回环地址可以使用 HTTP。翻译配置不得复用其他功能的第三方中转地址和密钥，避免无意中把屏幕文字发送给另一个用途的服务。
 
 ## 13. 文件与项目结构
 
@@ -467,7 +467,7 @@ THIRD-PARTY-NOTICES.txt
 
 - `standalone/NoNoStandalone.cs`：菜单入口、动画和生命周期接线；
 - `standalone/NoNoStandalone.csproj`：新增源码、NuGet 依赖和模型内容；
-- `standalone/DesktopAgent.cs`：仅提取通用的前台窗口跟踪、截图和隐私组件，不改变电脑助手行为；
+- `standalone/ScreenTranslation.cs`：区域截图、前台窗口跟踪、OCR 和隐私过滤；
 - `installer/Package.wxs`：安装嵌入模型的托管程序集、x64 原生运行时和第三方声明；
 - `installer/build.ps1`：增加模型校验、自检和安装包完整性检查。
 
@@ -667,15 +667,15 @@ NoNo-Standalone.exe --screen-translation-self-test
 可复用能力：
 
 - `standalone/NoNoStandalone.cs` 中的宠物右键菜单、动画和分层窗口经验；
-- `standalone/DesktopAgent.cs` 中的完整屏幕截图、最近外部窗口跟踪、UI Automation 和隐私遮挡；
-- `DesktopAgentSettingsStore` 使用 Windows DPAPI 保存密钥的方式；
+- `ScreenTranslation.cs` 中的区域截图、外部窗口跟踪、只读 UI Automation 和隐私过滤；
+- `ScreenTranslationSettingsStore` 使用 Windows DPAPI 保存翻译密钥；
 - `PanelStorage` 的用户级配置目录；
 - 安装器现有的显式文件清单与自检流程。
 
 需要替换或避免的路径：
 
 - 不复用会启动 PowerShell、写临时文件且没有坐标结果的 `ImageTextRecognizer`；
-- 不通过电脑助手或视觉大模型识别截图；
+- 不通过视觉大模型识别截图；
 - 不依赖 Chrome/Edge 扩展；
 - 不使用 OCR 文字触发任何电脑操作；
 - 不把大段实现继续堆入 `NoNoStandalone.cs`。

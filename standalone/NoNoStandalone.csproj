@@ -21,42 +21,24 @@
   <ItemGroup>
     <Compile Include="AssemblyInfo.cs" />
     <Compile Include="NoNoStandalone.cs" />
+    <Compile Include="WindowNative.cs" />
     <Compile Include="QuickLauncherForm.cs" />
     <EmbeddedResource Include="..\设计稿\快速直达\快速直达-精简版.html" LogicalName="quick-launcher.design.html" />
     <EmbeddedResource Include="quick-launcher-native.js" LogicalName="quick-launcher.native.js" />
     <Compile Include="PanelHost.cs" />
     <Compile Include="PanelStartupAnimation.cs" />
-    <Compile Include="PanelAssistantSettings.cs" />
     <EmbeddedResource Include="..\设计稿\诺诺面板.html" LogicalName="panel.index.html" />
     <EmbeddedResource Include="..\设计稿\assets\panel.css" LogicalName="panel.assets.panel.css" />
     <EmbeddedResource Include="..\设计稿\assets\panel.js" LogicalName="panel.assets.panel.js" />
     <EmbeddedResource Include="..\设计稿\assets\pet-*.png" LogicalName="panel.assets.%(Filename)%(Extension)" />
     <EmbeddedResource Include="panel-native.js" LogicalName="panel.assets.panel-native.js" />
     <Compile Include="ClipboardOcr.cs" Condition="Exists('ClipboardOcr.cs')" />
-    <Compile Include="VoiceAssistant.cs" Condition="Exists('VoiceAssistant.cs')" />
-    <Compile Include="VoiceCommandRouter.cs" Condition="Exists('VoiceCommandRouter.cs')" />
-    <Compile Include="DesktopAgent.cs" Condition="Exists('DesktopAgent.cs')" />
-    <Compile Include="ComputerControl.cs" Condition="Exists('ComputerControl.cs')" />
-    <Compile Include="CodexComputerModels.cs" Condition="Exists('CodexComputerModels.cs')" />
-    <Compile Include="CodexComputerSafety.cs" Condition="Exists('CodexComputerSafety.cs')" />
-    <Compile Include="CodexComputerPolicy.cs" Condition="Exists('CodexComputerPolicy.cs')" />
-    <Compile Include="CodexComputerTools.cs" Condition="Exists('CodexComputerTools.cs')" />
-    <Compile Include="ExtendedComputerControl.cs" Condition="Exists('ExtendedComputerControl.cs')" />
-    <Compile Include="CodexComputerBridge.cs" Condition="Exists('CodexComputerBridge.cs')" />
     <Compile Include="ScreenTranslation.cs" Condition="Exists('ScreenTranslation.cs')" />
     <Compile Include="ScreenTranslationForms.cs" Condition="Exists('ScreenTranslationForms.cs')" />
     <Content Include="app.manifest" />
     <Content Include="nono.ico" />
     <EmbeddedResource Include="..\run-nono\final\spritesheet.png" LogicalName="spritesheet.png" />
-    <Content Include="..\voice\voice_service.py" Link="voice\voice_service.py" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\voice\requirements.txt" Link="voice\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\voice\setup.ps1" Link="voice\setup.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\voice\download_ollama.ps1" Link="voice\download_ollama.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\voice\download_sherpa.ps1" Link="voice\download_sherpa.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\voice\download_tts.ps1" Link="voice\download_tts.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\voice\README.md" Link="voice\README.md" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="System.Web.Extensions" />
-    <Reference Include="System.Speech" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Security" />
     <Reference Include="Microsoft.VisualBasic" />

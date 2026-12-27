@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -14,10 +15,11 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32.SafeHandles;
 
 namespace NoNoStandalone
 {
-    internal sealed partial class PanelHost : Form
+    internal sealed class PanelHost : Form
     {
         private const string Origin = "https://nono-panel.invalid";
         private static readonly string[] StateIds = PetAtlas.States.Select(state => state.Id).ToArray();
@@ -39,6 +41,7 @@ namespace NoNoStandalone
         private Dictionary<string, string> notes = new Dictionary<string, string>();
         private Dictionary<string, string> folders = new Dictionary<string, string>();
         private List<SystemTarget> queryResults = new List<SystemTarget>();
+        private MemoryRankRow[] memoryRanking = new MemoryRankRow[0];
         private PerformanceCounter cpu;
         private string lastStatus;
         private bool windowReady;
@@ -61,9 +64,7 @@ namespace NoNoStandalone
         public PanelHost(Action<string, bool> play, Func<CodexActivitySnapshot> status,
             Func<CodexActivitySnapshot> forceStatus, Func<bool> follow, Action<bool> setFollow,
             Func<PetAppearance> petAppearance, Action<string> setPetAppearance, Func<Task> translate,
-            bool preview = false, string browserData = null,
-            Func<VoiceAssistantController> voiceService = null, Func<DesktopAgentCoordinator> computerService = null,
-            Action voiceSaved = null, Action computerSaved = null)
+            bool preview = false, string browserData = null)
         {
             this.play = play;
             this.status = status;
@@ -73,10 +74,6 @@ namespace NoNoStandalone
             this.petAppearance = petAppearance;
             this.setPetAppearance = setPetAppearance;
             this.translate = translate;
-            this.voiceService = voiceService;
-            this.computerService = computerService;
-            this.voiceSaved = voiceSaved;
-            this.computerSaved = computerSaved;
             this.preview = preview;
             this.browserData = browserData ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NoNo", "PanelWebView");
@@ -514,8 +511,7 @@ namespace NoNoStandalone
                         notes = startupNotes.Payload,
                         clips = ReadClipboard(),
                         keys = ReadHotkeys(),
-                        translation = ReadTranslation(),
-                        assistant = TakeAssistantTarget()
+                        translation = ReadTranslation()
                     };
                 case "panel-ready":
                     firstFrame.TrySetResult(true);
@@ -586,13 +582,22 @@ namespace NoNoStandalone
                     return ChangeHotkeys(request);
                 case "translation-config":
                     return ChangeTranslation(request);
-                case "assistant-settings":
-                    return await HandleAssistantSettings(request);
                 case "translate":
                     if (translate != null) await translate();
                     return null;
                 case "metrics":
                     return PanelIsVisible ? ReadMetrics() : null;
+                case "memory-ranking":
+                    memoryRanking = await Task.Run(ReadMemoryRanking);
+                    return memoryRanking;
+                case "end-memory-process":
+                    int memoryPid = Convert.ToInt32(request["pid"]);
+                    string instance = Value(request, "instance");
+                    MemoryRankRow target = memoryRanking.FirstOrDefault(row =>
+                        row.pid == memoryPid && row.instance == instance && row.canEnd);
+                    if (target == null) throw new InvalidOperationException("进程记录已变化，请刷新排行后重试。");
+                    await Task.Run(() => EndRankedMemoryProcess(target));
+                    return null;
                 case "ports":
                     queryResults = await Task.Run(() => SystemTargetProvider.Query(Value(request, "query")));
                     return queryResults.Take(50)
@@ -938,6 +943,125 @@ namespace NoNoStandalone
             ScreenTranslationSettingsStore.Save(settings, secrets);
             return ReadTranslation();
         }
+
+        private sealed class MemoryRankRow
+        {
+            public string name { get; set; }
+            public int pid { get; set; }
+            public long bytes { get; set; }
+            public string instance { get; set; }
+            public bool canEnd { get; set; }
+        }
+
+        private const uint QueryLimitedInformation = 0x1000;
+        private const uint TerminateAccess = 0x0001;
+        private const uint SynchronizeAccess = 0x00100000;
+        private static readonly HashSet<string> ProtectedMemoryProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "system", "registry", "smss", "csrss", "wininit", "services", "lsass", "winlogon",
+            "fontdrvhost", "dwm", "securityhealthservice", "msmpeng", "memory compression"
+        };
+
+        private static MemoryRankRow ReadMemoryProcess(Process process)
+        {
+            return new MemoryRankRow { name = process.ProcessName, pid = process.Id, bytes = process.WorkingSet64 };
+        }
+
+        private static MemoryRankRow[] SelectMemoryRanking(IEnumerable<MemoryRankRow> rows)
+        {
+            return rows.OrderByDescending(row => row.bytes).ThenBy(row => row.pid).Take(15).ToArray();
+        }
+
+        private static bool IsProtectedMemoryProcess(MemoryRankRow row, int selfPid)
+        {
+            return row.pid <= 4 || row.pid == selfPid || ProtectedMemoryProcesses.Contains(row.name);
+        }
+
+        private static MemoryRankRow[] ReadMemoryRanking()
+        {
+            var rows = new List<MemoryRankRow>();
+            foreach (Process process in Process.GetProcesses())
+            {
+                using (process)
+                {
+                    try { rows.Add(ReadMemoryProcess(process)); }
+                    catch (InvalidOperationException) { }
+                    catch (Win32Exception) { }
+                }
+            }
+
+            MemoryRankRow[] ranking = SelectMemoryRanking(rows);
+            int selfPid;
+            using (Process self = Process.GetCurrentProcess()) selfPid = self.Id;
+            foreach (MemoryRankRow row in ranking)
+            {
+                if (IsProtectedMemoryProcess(row, selfPid)) continue;
+                using (SafeProcessHandle handle = OpenProcess(QueryLimitedInformation, false, row.pid))
+                {
+                    row.instance = ReadProcessInstance(handle);
+                    row.canEnd = row.instance != null && IsProcessCritical(handle, out bool critical) && !critical;
+                }
+            }
+            return ranking;
+        }
+
+        private static string ReadProcessInstance(SafeProcessHandle handle)
+        {
+            if (handle.IsInvalid || !GetProcessTimes(handle, out long creation, out _, out _, out _))
+                return null;
+            return creation.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static void EndRankedMemoryProcess(MemoryRankRow row)
+        {
+            using (Process self = Process.GetCurrentProcess())
+                if (IsProtectedMemoryProcess(row, self.Id))
+                    throw new InvalidOperationException("此进程受保护，无法结束。");
+
+            using (SafeProcessHandle handle = OpenProcess(QueryLimitedInformation | TerminateAccess | SynchronizeAccess, false, row.pid))
+            {
+                if (handle.IsInvalid)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 87) throw new InvalidOperationException("进程已退出，请刷新排行。");
+                    if (error == 5) throw new InvalidOperationException("权限不足，无法结束该进程。");
+                    throw new Win32Exception(error);
+                }
+
+                // Check and terminate through the same handle so a reused PID cannot redirect the action.
+                if (WaitForSingleObject(handle, 0) == 0)
+                    throw new InvalidOperationException("进程已退出，请刷新排行。");
+                if (row.instance == null || ReadProcessInstance(handle) != row.instance)
+                    throw new InvalidOperationException("进程记录已变化，请刷新排行后重试。");
+                if (!IsProcessCritical(handle, out bool critical) || critical)
+                    throw new InvalidOperationException("此进程受保护，无法结束。");
+                if (!TerminateProcess(handle, 1))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (WaitForSingleObject(handle, 0) == 0)
+                        throw new InvalidOperationException("进程已退出，请刷新排行。");
+                    if (error == 5) throw new InvalidOperationException("权限不足，无法结束该进程。");
+                    throw new Win32Exception(error);
+                }
+                if (WaitForSingleObject(handle, 2000) != 0)
+                    throw new InvalidOperationException("已请求结束进程，请刷新排行确认状态。");
+            }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool IsProcessCritical(SafeProcessHandle process, out bool critical);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
 
         private static void EndProcessCore(int pid)
         {
