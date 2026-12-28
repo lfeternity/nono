@@ -2,7 +2,7 @@
 
 > 一只会陪你写代码、跟随 Codex 工作状态的 Windows 桌面电子宠物。
 
-[下载最新版本](https://github.com/lfeternity/nono/releases/latest) · [查看 v1.0.4](https://github.com/lfeternity/nono/releases/tag/v1.0.4) · [安全策略](https://github.com/lfeternity/nono/security/policy)
+[下载最新版本](https://github.com/lfeternity/nono/releases/latest) · [历史版本](https://github.com/lfeternity/nono/releases) · [安全策略](https://github.com/lfeternity/nono/security/policy)
 
 ![诺诺动作总览](run-nono/qa/contact-sheet.png)
 
@@ -16,7 +16,14 @@
 - **独立 Windows 桌宠**：支持拖动、右键菜单、动作切换、设置面板和单实例运行。
 - **Codex 状态联动**：读取状态桥接文件，并在没有状态文件时进行保守的进程状态判断。
 - **框选区域翻译**：在任意桌面应用上框选文字，使用本地 PP-OCRv5 识别并原位显示译文。
+- **快捷翻译**：按 `Ctrl+Alt+U` 打开文本翻译小窗，支持英译中（简体）、中译英和复制结果。
 - **隐私与安全控制**：区域翻译过滤敏感文本，并在本机加密保存凭据。
+
+## 快捷翻译
+
+NoNo 运行时，按 `Ctrl+Alt+U`，或从桌宠/托盘右键菜单选择 **快捷翻译**。输入或粘贴文字后，按 **Enter** 提交翻译；**Ctrl+Enter** 插入换行，**Esc** 关闭窗口。可以选择翻译方向，译文可以直接复制。
+
+快捷翻译与框选翻译共用服务地址、模型和密钥。在诺诺面板的 **设置 → 翻译服务** 配置 API 地址、模型和密钥；快捷翻译小窗显示当前模型，配置入口集中在设置中；远程服务仅在主动提交时收到所输入的文本，小窗本身不保留翻译历史。在诺诺面板的 **设置 → 快捷键** 可以修改或停用全局快捷键。
 
 ## 预览
 
@@ -34,18 +41,14 @@
 
 ### 使用 Windows 安装包
 
-推荐普通用户直接安装最新的 MSI：
-
-- [NoNo v1.0.4 Windows x64 安装包](https://github.com/lfeternity/nono/releases/download/v1.0.4/NoNo-Desktop-Pet-1.0.4-x64.msi)
-- 文件大小：约 2.71 MB
-- SHA-256：`3A8A64BE2D4C9E8487DBEA5D23C4B3EE059196C722B4869780444067D15C8834`
+下载 [Windows x64 一键安装包 NoNo-Standalone.exe](https://github.com/lfeternity/nono/releases/latest/download/NoNo-Standalone.exe)，双击安装或升级，完成后诺诺会自动启动。
 
 安装要求：
 
 - Windows 10 或 Windows 11，x64 系统
 - .NET Framework 4.8 或更高版本
 
-安装完成后，从开始菜单或桌面快捷方式启动 `NoNo Desktop Pet`。安装程序为当前用户安装，不要求写入系统级程序目录。
+安装后也可从开始菜单或桌面快捷方式启动 `NoNo Desktop Pet`。安装程序为当前用户安装，不要求写入系统级程序目录。
 
 ### 作为 Codex 自定义宠物安装
 
@@ -133,7 +136,7 @@ JSON 文件支持 `state`、`status`、`phase`、`activity` 或 `codexState` 字
 
 右键桌宠并选择 `翻译框选区域`，随后在冻结的当前显示器画面上拖动鼠标。松开左键后，诺诺会识别选区文字、批量翻译，并在原文字位置显示译文。覆盖层工具栏可以复制全部译文或关闭结果，`Esc` 和鼠标右键可以取消框选。
 
-OCR 使用安装包自带的 PP-OCRv5 Mobile 模型，在本机离线运行，不需要 Python，也不会把屏幕截图发送给翻译服务。翻译需要一个 OpenAI Chat Completions 兼容接口；可在右键菜单的 `区域翻译设置` 中配置目标语言、API 地址、模型和密钥。
+OCR 使用安装包自带的 PP-OCRv5 Mobile 模型，在本机离线运行，不需要 Python，也不会把屏幕截图发送给翻译服务。翻译需要一个 OpenAI Chat Completions 兼容接口；可在诺诺面板的「设置 → 翻译服务」中配置目标语言、API 地址、模型和密钥。
 
 推荐的免费本地翻译配置：
 
@@ -187,6 +190,7 @@ standalone\bin\Release\net48\NoNo-Standalone.exe
 ```powershell
 .\standalone\bin\Release\net48\NoNo-Standalone.exe --self-test
 .\standalone\bin\Release\net48\NoNo-Standalone.exe --screen-translation-self-test
+.\standalone\bin\Release\net48\NoNo-Standalone.exe --quick-translation-self-test
 .\standalone\bin\Release\net48\NoNo-Standalone.exe --clipboard-ocr-self-test
 ```
 

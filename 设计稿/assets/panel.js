@@ -123,7 +123,7 @@ let searchTerm = "";
 let portResult = null;
 let toastTimer, petTimer, ocrTimer, restoreFocus;
 let dialogHandler = null;
-let preferences = {follow:true, startup:false, "hot-panel":true, "hot-translate":true, "hot-icons":true, "hot-taskbar":true, "hot-recycle":true, "hot-quick":true, "hot-desktop":true, "hot-click":false, "hot-idle":false, "hot-running":false, "hot-waiting":false, "hot-review":false, "hot-failed":false};
+let preferences = {follow:true, startup:false, "hot-panel":true, "hot-translate":true, "hot-text-translate":true, "hot-icons":true, "hot-taskbar":true, "hot-recycle":true, "hot-quick":true, "hot-desktop":true, "hot-click":false, "hot-idle":false, "hot-running":false, "hot-waiting":false, "hot-review":false, "hot-failed":false};
 const defaultPreferences = {...preferences};
 const customKeys = {};
 let translation = {language:"简体中文", provider:"本机服务", endpoint:"http://127.0.0.1:11434/v1", model:"qwen3:4b-instruct-2507-q4_K_M"};
@@ -231,7 +231,7 @@ function toolbox() {
       </section>
       <div class="split">
         <section class="card">${section("屏幕取色","color")}<div class="pad"><p>从桌面任意位置拾取颜色，复制为 HEX 值。</p><div class="actions">${sampled ? (window.nonoLive ? window.nonoLive.swatch() : '<span class="sample-swatch"></span><strong class="mono">#72E6DB</strong>') : ""}${action("color","开始取色","color")}${sampled ? action("color:copy","复制颜色","copy","flat") : ""}</div></div></section>
-        <section class="card">${section("区域翻译","scan")}<div class="pad"><p>框选屏幕内容，在选区中查看译文。</p><div class="actions">${action("translation-run","翻译框选","scan")}${action("translation","翻译设置","settings","flat")}</div></div></section>
+        <section class="card">${section("翻译服务","scan")}<div class="pad"><p>框选屏幕内容，在选区中查看译文。</p><div class="actions">${action("translation-run","翻译框选","scan")}${action("translation","模型设置","settings","flat")}</div></div></section>
       </div>
       <section class="card">${section("端口与进程","tool")}<form id="port-form" class="pad"><p>输入端口号、进程 ID 或进程名。</p><div class="actions query-controls" style="margin-top:12px"><label class="field-search">${icon("search")}<input id="port-input" required aria-label="端口或进程" placeholder="例如 5173 或 node" value="${esc(portResult?.key || "")}"></label><button class="btn primary">查询</button></div></form>
       ${window.nonoLive ? window.nonoLive.portRows() : portResult?.match ? `<div class="list-row"><div class="row-main"><b>node.exe</b><small>PID 12480 · TCP 5173 · 正在监听</small></div>${action("port:end","结束进程","close","negative")}</div>` : portResult ? '<div class="list-row"><span class="muted">未找到匹配进程。</span></div>' : ""}
@@ -339,6 +339,8 @@ const toggle = (id,label) => `<button type="button" class="switch" role="switch"
 const petChoices = () => `<div class="pet-options">${Object.keys(petStates).map(id => `<button type="button" class="pet-choice" data-action="pet:play:${id}" aria-pressed="${shownPet === id}"><img src="${petImage(id)}" alt=""><span>${petStates[id][0]}</span></button>`).join("")}</div>`;
 
 
+const unregisteredKeys = new Set();
+
 function settings(sub) {
   const groups = [
     ["general","常规与联动"],["pet","宠物动作"],["shortcuts","快捷键"],
@@ -348,20 +350,21 @@ function settings(sub) {
   const general = `<div class="settings-grid">
    <section class="card">${section("常规","settings")}${settingRow("开机自启动","登录 Windows 后启动诺诺。",toggle("startup","开机自启动"))}</section>
    <section class="card">${section("Codex 联动","app")}${settingRow("自动跟随","根据 Codex 状态切换宠物动作。",toggle("follow","自动跟随"))}${settingRow("当前状态",petStates[codexState][0],action("codex:refresh","刷新状态","refresh","flat"))}</section>
-   <section class="card">${section("区域翻译","scan")}${settingRow("翻译服务",esc(translation.provider)+" · "+esc(translation.language),action("translation","配置","settings"))}</section>
+   <section class="card">${section("翻译服务","scan")}${settingRow("当前模型",esc(translation.model || "未配置"),action("translation","模型设置","settings"))}</section>
    <section class="card">${section("便签","note")}${settingRow("保存位置",esc(notePath),action("notes:path","更改","folder"))}</section>
   </div>`;
   const pets = `<section class="card">${section("动作预览","play")}<div class="pad">${petChoices()}</div></section>`;
   const shortcuts = [
     ["hot-panel","打开面板","Ctrl + Alt + Space"],["hot-quick","快速直达","Ctrl + Alt + O"],
-    ["hot-translate","翻译框选区域","Ctrl + Alt + T"],["hot-icons","隐藏桌面图标","Ctrl + Alt + H"],
+    ["hot-translate","翻译框选区域","Ctrl + Alt + T"],["hot-text-translate","快捷翻译","Ctrl + Alt + U"],
+    ["hot-icons","隐藏桌面图标","Ctrl + Alt + H"],
     ["hot-taskbar","隐藏任务栏","Ctrl + Alt + B"],["hot-desktop","回桌面","Ctrl + Alt + D"],
     ["hot-click","鼠标穿透","Ctrl + Alt + P"],["hot-recycle","清空回收站","Ctrl + Alt + E"],
     ["hot-idle","待机状态","Ctrl + Alt + I"],
     ["hot-running","运行状态","Ctrl + Alt + R"],["hot-waiting","等待状态","Ctrl + Alt + W"],
     ["hot-review","检查状态","Ctrl + Alt + V"],["hot-failed","失败状态","Ctrl + Alt + F"],
   ];
-  const keys = `<section class="card">${section("全局快捷键","key",action("keys:reset","恢复默认","refresh","flat"))}${shortcuts.map(([id,label,key]) => settingRow(label,"",`<div class="actions"><kbd>${esc(customKeys[id] || key)}</kbd>${toggle(id,label)}<button class="square" type="button" data-action="keys:edit:${id}" data-key-label="${label}" data-key-gesture="${key}" aria-label="编辑${label}快捷键">${icon("edit")}</button></div>`)).join("")}</section>`;
+  const keys = `<section class="card">${section("全局快捷键","key",action("keys:reset","恢复默认","refresh","flat"))}${shortcuts.map(([id,label,key]) => settingRow(label,unregisteredKeys.has(id) ? "未注册，请更换组合键。" : "",`<div class="actions"><kbd>${esc(customKeys[id] || key)}</kbd>${toggle(id,label)}<button class="square" type="button" data-action="keys:edit:${id}" data-key-label="${label}" data-key-gesture="${key}" aria-label="编辑${label}快捷键">${icon("edit")}</button></div>`)).join("")}</section>`;
   const body = {general,pet:pets,shortcuts:keys}[active];
   return header("settings") + `<div class="stack">${tabs}${body}</div>`;
 }
@@ -851,9 +854,9 @@ function deleteDialog(name, label, callback) {
 }
 
 function translationDialog() {
-  openDialog("区域翻译设置","OCR 在本机运行。远程翻译会发送经过本地过滤的识别文本。",
+  openDialog("翻译服务设置","模型和 API 配置供快捷翻译与框选翻译共用。远程服务仅在提交翻译时收到原文。",
     selectField("目标语言","language",["简体中文","英语","日语","韩语"],translation.language) +
-    selectField("翻译服务","provider",["本机服务","远程服务"],translation.provider) +
+    selectField("服务类型","provider",["本机服务","远程服务"],translation.provider) +
     inputField("API 地址","endpoint",translation.endpoint) +
     inputField("模型","model",translation.model) +
     inputField("API 密钥","key","",{type:"password",required:false,placeholder:"本机服务可留空"}),

@@ -776,7 +776,7 @@ namespace NoNoStandalone
 
         private ScreenTranslationSettingsDialog(ScreenTranslationSettings settings, ScreenTranslationSecrets secrets)
         {
-            Text = "区域翻译设置";
+            Text = "翻译服务设置";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false;
@@ -787,7 +787,7 @@ namespace NoNoStandalone
             Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
 
             Label title = new Label();
-            title.Text = "区域翻译";
+            title.Text = "翻译服务";
             title.Font = new Font(Font.FontFamily, 15F, FontStyle.Bold);
             title.ForeColor = Color.FromArgb(28, 35, 42);
             title.Location = new Point(24, 20);
@@ -885,7 +885,7 @@ namespace NoNoStandalone
             string error = ScreenTranslationSettingsStore.Validate(settings, secrets);
             if (error.Length > 0)
             {
-                MessageBox.Show(this, error, "区域翻译设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, error, "翻译服务设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             DialogResult = DialogResult.OK;

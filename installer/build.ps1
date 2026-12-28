@@ -3,7 +3,7 @@ param([switch]$StageOnly)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Version = "1.0.32"
+$Version = "1.0.36"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $standaloneProject = Join-Path $projectRoot "standalone\NoNoStandalone.csproj"
@@ -32,6 +32,13 @@ if ($screenTranslationSelfTest.ExitCode -ne 0) {
     $screenTranslationLog = Join-Path (Split-Path -Parent $standaloneExecutable) "NoNo-ScreenTranslation.selftest.log"
     $details = if (Test-Path -LiteralPath $screenTranslationLog) { Get-Content -LiteralPath $screenTranslationLog -Raw } else { "No log was produced." }
     throw "NoNo screen translation self-test failed with exit code $($screenTranslationSelfTest.ExitCode).`n$details"
+}
+
+$quickTranslationSelfTest = Start-Process -FilePath $standaloneExecutable -ArgumentList "--quick-translation-self-test" -WindowStyle Hidden -Wait -PassThru
+if ($quickTranslationSelfTest.ExitCode -ne 0) {
+    $quickTranslationLog = Join-Path (Split-Path -Parent $standaloneExecutable) "NoNo-QuickTranslation.selftest.log"
+    $details = if (Test-Path -LiteralPath $quickTranslationLog) { Get-Content -LiteralPath $quickTranslationLog -Raw } else { "No log was produced." }
+    throw "NoNo quick translation self-test failed with exit code $($quickTranslationSelfTest.ExitCode).$([Environment]::NewLine)$details"
 }
 
 $clipboardOcrSelfTest = Start-Process -FilePath $standaloneExecutable -ArgumentList "--clipboard-ocr-self-test" -WindowStyle Hidden -Wait -PassThru

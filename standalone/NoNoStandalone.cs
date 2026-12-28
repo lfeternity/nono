@@ -32,6 +32,11 @@ namespace NoNoStandalone
                 return SelfTest.Run();
             }
 
+            if (HasFlag(args, "--quick-translation-self-test"))
+            {
+                return QuickTranslationSelfTest.Run();
+            }
+
             if (HasFlag(args, "--screen-translation-self-test"))
             {
                 try
@@ -824,6 +829,7 @@ namespace NoNoStandalone
         private readonly NotifyIcon trayIcon;
         private PanelHost panelForm;
         private QuickLauncherForm launcherForm;
+        private QuickTranslationForm quickTranslationForm;
         private readonly CodexActivityMonitor codexMonitor;
         private ToolStripMenuItem topMostMenuItem;
         private ToolStripMenuItem startupMenuItem;
@@ -961,6 +967,11 @@ namespace NoNoStandalone
                     timer.Dispose();
                 }
 
+                if (quickTranslationForm != null)
+                {
+                    quickTranslationForm.Dispose();
+                }
+
                 if (screenTranslation != null)
                 {
                     screenTranslation.StateChanged -= OnScreenTranslationStateChanged;
@@ -1082,6 +1093,7 @@ namespace NoNoStandalone
             ToolStripMenuItem launcher = StyledMenuItem("快速直达");
             launcher.Click += delegate { ShowQuickLauncher(); };
             context.Items.Add(launcher);
+            context.Items.Add(CreateQuickTranslationMenuItem());
 
             ToolStripMenuItem weather = StyledMenuItem("查看天气");
             weather.Click += delegate { ShowWeather(); };
@@ -1187,12 +1199,20 @@ namespace NoNoStandalone
 
             trayMousePassthroughMenuItem = ToggleItem("鼠标穿透", mousePassthrough, ToggleMousePassthrough);
             context.Items.Add(trayMousePassthroughMenuItem);
+            context.Items.Add(CreateQuickTranslationMenuItem());
 
             context.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem exit = StyledMenuItem("退出");
             exit.Click += delegate { Close(); };
             context.Items.Add(exit);
             return context;
+        }
+
+        private ToolStripMenuItem CreateQuickTranslationMenuItem()
+        {
+            ToolStripMenuItem item = StyledMenuItem("快捷翻译");
+            item.Click += delegate { ShowQuickTranslation(); };
+            return item;
         }
 
         private static void ConfigurePetMenu(ToolStrip menuStrip)
@@ -1297,6 +1317,10 @@ namespace NoNoStandalone
             {
                 ShowQuickLauncher();
             }
+            else if (String.Equals(action, QuickTranslationForm.HotkeyAction, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowQuickTranslation();
+            }
             else if (String.Equals(action, "show-desktop", StringComparison.OrdinalIgnoreCase))
             {
                 ShowDesktop();
@@ -1377,6 +1401,19 @@ namespace NoNoStandalone
             launcherForm.TopMost = TopMost;
             launcherForm.ShowLauncher(Screen.FromControl(this).WorkingArea);
             Play("waiting", true);
+        }
+
+        private void ShowQuickTranslation()
+        {
+            IntPtr foreground = WindowNative.GetForegroundWindow();
+            Screen screen = foreground != IntPtr.Zero ? Screen.FromHandle(foreground) : Screen.FromPoint(Cursor.Position);
+            if (quickTranslationForm == null || quickTranslationForm.IsDisposed)
+            {
+                quickTranslationForm = new QuickTranslationForm();
+                quickTranslationForm.FormClosed += delegate { quickTranslationForm = null; };
+            }
+
+            quickTranslationForm.ShowPopup(screen.WorkingArea);
         }
 
         private void ShowWeather()
@@ -1560,38 +1597,6 @@ namespace NoNoStandalone
                 await screenTranslation.BeginAsync();
             }
             UpdateScreenTranslationMenuChecks();
-        }
-
-        private void OpenScreenTranslationSettings(IWin32Window dialogOwner)
-        {
-            try
-            {
-                if (screenTranslation == null)
-                {
-                    return;
-                }
-
-                if (screenTranslation.IsBusy)
-                {
-                    MessageBox.Show(
-                        dialogOwner ?? this,
-                        "区域翻译正在运行，请先完成或停止当前翻译。",
-                        "区域翻译设置",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
-                    return;
-                }
-
-                screenTranslation.EditSettings(dialogOwner ?? this);
-            }
-            catch (Exception ex)
-            {
-                ProgramLog.Write("Screen translation panel settings", ex);
-            }
-            finally
-            {
-                UpdateScreenTranslationMenuChecks();
-            }
         }
 
         private void OnScreenTranslationStateChanged(object sender, EventArgs e)
@@ -4508,7 +4513,7 @@ namespace NoNoStandalone
 
         private void BuildSettingsView()
         {
-            Panel body = BeginPage("设置", "管理常用行为、区域翻译与全局快捷键。");
+            Panel body = BeginPage("设置", "管理常用行为、翻译服务与全局快捷键。");
             body.AutoScroll = true;
             TableLayoutPanel layout = new TableLayoutPanel();
             layout.Dock = DockStyle.Top;
@@ -4604,7 +4609,7 @@ namespace NoNoStandalone
             RefreshCodexStatusLine();
 
             GroupBox screenTranslationGroup = new GroupBox();
-            screenTranslationGroup.Text = "区域翻译";
+            screenTranslationGroup.Text = "翻译服务";
             screenTranslationGroup.Width = 760;
             screenTranslationGroup.Height = 84;
             screenTranslationGroup.Margin = new Padding(0, 0, 0, 12);
@@ -4619,12 +4624,15 @@ namespace NoNoStandalone
             screenTranslationLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132F));
             screenTranslationGroup.Controls.Add(screenTranslationLayout);
 
-            Label screenTranslationSummary = CreateMutedLabel("目标语言、翻译服务与文字识别");
+            ScreenTranslationSettings modelSettings = ScreenTranslationSettingsStore.Load();
+            Label screenTranslationSummary = CreateMutedLabel(
+                "当前模型：" + (String.IsNullOrWhiteSpace(modelSettings.Model) ? "未配置" : modelSettings.Model) +
+                " · 服务地址、模型与 API 密钥用于快捷翻译和框选翻译");
             screenTranslationSummary.AutoSize = false;
             screenTranslationSummary.Dock = DockStyle.Fill;
             screenTranslationLayout.Controls.Add(screenTranslationSummary, 0, 0);
 
-            Button screenTranslationSettingsButton = CreateActionButton("打开翻译设置");
+            Button screenTranslationSettingsButton = CreateActionButton("模型设置");
             screenTranslationSettingsButton.AutoSize = false;
             screenTranslationSettingsButton.Size = new Size(116, 30);
             screenTranslationSettingsButton.Anchor = AnchorStyles.Right;
@@ -4822,7 +4830,7 @@ namespace NoNoStandalone
                 }
 
                 HotkeySettingsStore.Save(definitions);
-                status.Text = "已保存，快捷键已重新注册。";
+                status.Text = GlobalHotkeyManager.LastStatus;
             };
 
             resetButton.Click += delegate
@@ -8889,14 +8897,22 @@ $result.Text";
     {
         private const string QuickLaunchAction = "quick-launch";
         private const string QuickLaunchDefaultGesture = "Ctrl+Alt+O";
+        private const string QuickTranslationDefaultGesture = "Ctrl+Alt+U";
+        private const string QuickTranslationLegacyGesture = "Ctrl+Alt+Y";
+        private const string QuickTranslationGestureVersion = "2";
         private const string QuickLaunchOldDefaultGesture = "Ctrl+Alt+L";
 
         public static event EventHandler SettingsChanged;
 
         public static List<HotkeyDefinition> Load()
         {
+            return LoadConfigured(PanelStorage.LoadRows(PanelStorage.HotkeysFile));
+        }
+
+        internal static List<HotkeyDefinition> LoadConfigured(IList<string[]> rows)
+        {
             List<HotkeyDefinition> defaults = Defaults();
-            List<string[]> rows = PanelStorage.LoadRows(PanelStorage.HotkeysFile);
+            bool quickTranslationUsesDefault = true;
             for (int i = 0; i < rows.Count; i++)
             {
                 string[] row = rows[i];
@@ -8915,12 +8931,41 @@ $result.Text";
                         gesture = QuickLaunchDefaultGesture;
                     }
 
+                    if (definition.Action == QuickTranslationForm.HotkeyAction)
+                    {
+                        // Older rows have no version column, so a saved legacy default may
+                        // be replaced without blocking an intentional binding on this version.
+                        quickTranslationUsesDefault =
+                            (row.Length < 4 || row[3] != QuickTranslationGestureVersion) &&
+                            SameGesture(gesture, QuickTranslationLegacyGesture);
+                        if (quickTranslationUsesDefault)
+                        {
+                            gesture = QuickTranslationDefaultGesture;
+                        }
+                    }
+
                     definition.Gesture = gesture;
                     definition.Enabled = String.Equals(row[2], "1", StringComparison.Ordinal);
                 }
             }
 
+            if (quickTranslationUsesDefault &&
+                defaults.Exists(item => item.Action != QuickTranslationForm.HotkeyAction && item.Enabled &&
+                    SameGesture(item.Gesture, QuickTranslationDefaultGesture)))
+            {
+                // A new default must not take over another action's saved shortcut.
+                Find(defaults, QuickTranslationForm.HotkeyAction).Enabled = false;
+            }
+
             return defaults;
+        }
+
+        private static bool SameGesture(string first, string second)
+        {
+            uint firstModifiers, firstKey, secondModifiers, secondKey;
+            return HotkeyGesture.TryParse(first, out firstModifiers, out firstKey) &&
+                HotkeyGesture.TryParse(second, out secondModifiers, out secondKey) &&
+                firstModifiers == secondModifiers && firstKey == secondKey;
         }
 
         public static void Save(List<HotkeyDefinition> definitions)
@@ -8928,7 +8973,11 @@ $result.Text";
             List<string[]> rows = new List<string[]>();
             for (int i = 0; i < definitions.Count; i++)
             {
-                rows.Add(new string[] { definitions[i].Action, definitions[i].Gesture ?? "", definitions[i].Enabled ? "1" : "0" });
+                HotkeyDefinition definition = definitions[i];
+                string enabled = definition.Enabled ? "1" : "0";
+                rows.Add(definition.Action == QuickTranslationForm.HotkeyAction
+                    ? new[] { definition.Action, definition.Gesture ?? "", enabled, QuickTranslationGestureVersion }
+                    : new[] { definition.Action, definition.Gesture ?? "", enabled });
             }
 
             PanelStorage.SaveRows(PanelStorage.HotkeysFile, rows);
@@ -8994,6 +9043,7 @@ $result.Text";
             return new List<HotkeyDefinition>
             {
                 new HotkeyDefinition("screen-translation", "翻译框选区域", "Ctrl+Alt+T", "启动或停止框选区域翻译。", true),
+                new HotkeyDefinition(QuickTranslationForm.HotkeyAction, "快捷翻译", QuickTranslationDefaultGesture, "打开英汉文本翻译小窗。", true),
                 new HotkeyDefinition("toggle-desktop-icons", "隐藏桌面图标", "Ctrl+Alt+H", "切换桌面图标的显示状态。", true),
                 new HotkeyDefinition("toggle-taskbar", "隐藏任务栏", "Ctrl+Alt+B", "切换任务栏的显示状态。", true),
                 new HotkeyDefinition("empty-recycle-bin", "清空回收站", "Ctrl+Alt+E", "确认后清空 Windows 回收站。", true),
@@ -9172,7 +9222,7 @@ $result.Text";
                 }
                 else
                 {
-                    failures.Add(definition.Label + " 注册失败");
+                    failures.Add(definition.Label + "未注册，请更换组合键");
                 }
             }
 
@@ -9187,6 +9237,11 @@ $result.Text";
             }
 
             actions.Clear();
+        }
+
+        public static bool IsRegistered(string action)
+        {
+            return actions.ContainsValue(action);
         }
 
         public static string GetAction(int id)

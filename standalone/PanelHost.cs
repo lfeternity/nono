@@ -901,7 +901,13 @@ namespace NoNoStandalone
 
         private static object ReadHotkeys()
         {
-            return HotkeySettingsStore.Load().Select(item => new { action = item.Action, enabled = item.Enabled, gesture = item.Gesture }).ToArray();
+            return HotkeySettingsStore.Load().Select(item => new
+            {
+                action = item.Action,
+                enabled = item.Enabled,
+                gesture = item.Gesture,
+                registered = GlobalHotkeyManager.IsRegistered(item.Action)
+            }).ToArray();
         }
 
         private static object ChangeHotkeys(Dictionary<string, object> request)

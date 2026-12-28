@@ -18,6 +18,7 @@ const samplePlayPet = playPet;
 
 const keyActions = {
   "hot-panel":"show-panel", "hot-quick":"quick-launch", "hot-translate":"screen-translation",
+  "hot-text-translate":"quick-translation",
   "hot-icons":"toggle-desktop-icons", "hot-taskbar":"toggle-taskbar", "hot-recycle":"empty-recycle-bin",
   "hot-desktop":"show-desktop", "hot-click":"toggle-passthrough",
   "hot-idle":"idle", "hot-running":"running", "hot-waiting":"waiting", "hot-review":"review", "hot-failed":"failed",
@@ -107,6 +108,8 @@ function loadKeys(keys) {
     if (!id) continue;
     preferences[id] = value.enabled;
     customKeys[id] = value.gesture.split("+").join(" + ");
+    if (value.enabled && !value.registered) unregisteredKeys.add(id);
+    else unregisteredKeys.delete(id);
   }
 }
 
@@ -135,9 +138,9 @@ function nativeEntryDialog(page, idx) {
 }
 
 function nativeTranslationDialog() {
-  openDialog("区域翻译设置","OCR 在本机运行。远程翻译会发送经过本地过滤的识别文本。",
+  openDialog("翻译服务设置","模型和 API 配置供快捷翻译与框选翻译共用。远程服务仅在提交翻译时收到原文。",
     selectField("目标语言","language",[...new Set(["简体中文","英语","日语","韩语",translation.language])],translation.language) +
-    selectField("翻译服务","provider",["本机服务","远程服务"],translation.provider) +
+    selectField("服务类型","provider",["本机服务","远程服务"],translation.provider) +
     inputField("API 地址","endpoint",translation.endpoint) + inputField("模型","model",translation.model) +
     inputField("API 密钥","key","",{type:"password",required:false,placeholder:"留空保留现有密钥"}),
     "保存",async data => {
@@ -153,7 +156,7 @@ function nativeEditKey(control) {
     inputField(esc(control.dataset.keyLabel),"gesture",customKeys[id] || control.dataset.keyGesture),"保存",async data => {
       loadKeys(await request("keys",{action:keyActions[id],gesture:data.get("gesture")}));
       render();
-      showToast("已保存快捷键");
+      showToast(unregisteredKeys.has(id) ? "快捷键未注册，请更换组合键" : "已保存快捷键");
     });
 }
 
