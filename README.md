@@ -163,6 +163,8 @@ ollama pull qwen3:4b-instruct-2507-q4_K_M
 - .NET Framework 4.8 参考程序集
 - PowerShell
 
+`设计方案/` 和 `设计稿/` 仅保存在本地，不随仓库分发。从源码构建前，请准备已有的本地界面资源：`诺诺面板.html`、`快速直达/快速直达-精简版.html`、`assets/panel.css`、`assets/panel.js` 和 `assets/pet-*.png`。这些文件默认从仓库根目录下的 `设计稿/` 读取。也可以在运行以下构建或打包命令前，用 `$env:NoNoUiAssetsDir = 'D:\path\to\ui-assets'` 指定资源目录，内部结构保持不变。
+
 构建独立桌宠：
 
 ```powershell
@@ -238,7 +240,7 @@ standalone\bin\Release\net48\NoNo-Standalone.exe
 
 ## 参与项目
 
-普通缺陷和功能建议可以通过 [GitHub Issues](https://github.com/lfeternity/nono/issues) 提交。准备代码或资源贡献前，请阅读[贡献指南](设计方案/CONTRIBUTING.md)。提交日志、截图和配置文件前，请移除个人信息、API 密钥与本机路径。
+普通缺陷和功能建议可以通过 [GitHub Issues](https://github.com/lfeternity/nono/issues) 提交。提交日志、截图和配置文件前，请移除个人信息、API 密钥与本机路径；请勿提交本地设计方案或设计稿。
 
 ## 许可证
 

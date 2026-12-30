@@ -16,6 +16,7 @@
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
+    <NoNoUiAssetsDir Condition="'$(NoNoUiAssetsDir)' == ''">$(MSBuildProjectDirectory)\..\设计稿</NoNoUiAssetsDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,14 +26,14 @@
     <Compile Include="QuickLauncherForm.cs" />
     <Compile Include="QuickTranslationForm.cs" />
     <Compile Include="QuickTranslationSelfTest.cs" />
-    <EmbeddedResource Include="..\设计稿\快速直达\快速直达-精简版.html" LogicalName="quick-launcher.design.html" />
+    <EmbeddedResource Include="$(NoNoUiAssetsDir)\快速直达\快速直达-精简版.html" LogicalName="quick-launcher.design.html" />
     <EmbeddedResource Include="quick-launcher-native.js" LogicalName="quick-launcher.native.js" />
     <Compile Include="PanelHost.cs" />
     <Compile Include="PanelStartupAnimation.cs" />
-    <EmbeddedResource Include="..\设计稿\诺诺面板.html" LogicalName="panel.index.html" />
-    <EmbeddedResource Include="..\设计稿\assets\panel.css" LogicalName="panel.assets.panel.css" />
-    <EmbeddedResource Include="..\设计稿\assets\panel.js" LogicalName="panel.assets.panel.js" />
-    <EmbeddedResource Include="..\设计稿\assets\pet-*.png" LogicalName="panel.assets.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(NoNoUiAssetsDir)\诺诺面板.html" LogicalName="panel.index.html" />
+    <EmbeddedResource Include="$(NoNoUiAssetsDir)\assets\panel.css" LogicalName="panel.assets.panel.css" />
+    <EmbeddedResource Include="$(NoNoUiAssetsDir)\assets\panel.js" LogicalName="panel.assets.panel.js" />
+    <EmbeddedResource Include="$(NoNoUiAssetsDir)\assets\pet-*.png" LogicalName="panel.assets.%(Filename)%(Extension)" />
     <EmbeddedResource Include="panel-native.js" LogicalName="panel.assets.panel-native.js" />
     <Compile Include="ClipboardOcr.cs" Condition="Exists('ClipboardOcr.cs')" />
     <Compile Include="ScreenTranslation.cs" Condition="Exists('ScreenTranslation.cs')" />
@@ -55,6 +56,15 @@
     <Content Include="..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="ocr-models\**\*.*" Exclude="ocr-models\**\*.tar" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <Target Name="CheckLocalUiAssets" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <NoNoLocalPetImages Include="$(NoNoUiAssetsDir)\assets\pet-*.png" />
+    </ItemGroup>
+    <Error Code="NONO001"
+           Condition="!Exists('$(NoNoUiAssetsDir)\快速直达\快速直达-精简版.html') Or !Exists('$(NoNoUiAssetsDir)\诺诺面板.html') Or !Exists('$(NoNoUiAssetsDir)\assets\panel.css') Or !Exists('$(NoNoUiAssetsDir)\assets\panel.js') Or '@(NoNoLocalPetImages)' == ''"
+           Text="NoNo UI assets are missing or incomplete. Keep a local 设计稿 directory or set NoNoUiAssetsDir to your local UI assets folder. See README.md." />
+  </Target>
 
   <!-- PaddleSharp loads its net48 native payload from dll\x64. The SDK also
        copies those files to the output root, where they are redundant. -->
