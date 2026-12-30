@@ -32,6 +32,16 @@ namespace NoNoStandalone
                 return SelfTest.Run();
             }
 
+            if (HasFlag(args, "--hotspots-self-test"))
+            {
+                return HotspotsSelfTest.Run();
+            }
+
+            if (HasFlag(args, "--hotspots-ui-self-test"))
+            {
+                return HotspotsSelfTest.RunUi();
+            }
+
             if (HasFlag(args, "--quick-translation-self-test"))
             {
                 return QuickTranslationSelfTest.Run();
@@ -1090,6 +1100,7 @@ namespace NoNoStandalone
             panel.Font = new Font(context.Font, FontStyle.Bold);
             panel.Click += delegate { ShowPanel(); };
             context.Items.Add(panel);
+            context.Items.Add(CreateHotspotsMenuItem());
             ToolStripMenuItem launcher = StyledMenuItem("快速直达");
             launcher.Click += delegate { ShowQuickLauncher(); };
             context.Items.Add(launcher);
@@ -1200,6 +1211,7 @@ namespace NoNoStandalone
             trayMousePassthroughMenuItem = ToggleItem("鼠标穿透", mousePassthrough, ToggleMousePassthrough);
             context.Items.Add(trayMousePassthroughMenuItem);
             context.Items.Add(CreateQuickTranslationMenuItem());
+            context.Items.Add(CreateHotspotsMenuItem());
 
             context.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem exit = StyledMenuItem("退出");
@@ -1212,6 +1224,13 @@ namespace NoNoStandalone
         {
             ToolStripMenuItem item = StyledMenuItem("快捷翻译");
             item.Click += delegate { ShowQuickTranslation(); };
+            return item;
+        }
+
+        private ToolStripMenuItem CreateHotspotsMenuItem()
+        {
+            ToolStripMenuItem item = StyledMenuItem("今日热点");
+            item.Click += delegate { ShowPanel(true); };
             return item;
         }
 
@@ -1240,7 +1259,7 @@ namespace NoNoStandalone
             return item;
         }
 
-        private void ShowPanel()
+        private void ShowPanel(bool hotspotsPage = false)
         {
             if (panelForm == null || panelForm.IsDisposed)
             {
@@ -1256,6 +1275,7 @@ namespace NoNoStandalone
                 panelForm.FormClosed += delegate { panelForm = null; };
             }
 
+            if (hotspotsPage) panelForm.ShowHotspots();
             if (!panelForm.Visible)
             {
                 panelForm.StartPosition = FormStartPosition.Manual;

@@ -33,6 +33,13 @@ namespace NoNoStandalone
         private readonly Func<PetAppearance> petAppearance;
         private readonly Action<string> setPetAppearance;
         private readonly Func<Task> translate;
+        private readonly Action<Uri> openHotspot;
+        private readonly IHotspotSettings hotspotSettings;
+        private readonly HotspotService injectedHotspots;
+        private HotspotService hotspots;
+        private System.Threading.CancellationTokenSource hotspotSession;
+        private readonly Dictionary<string, HotspotSnapshot> hotspotVisible = new Dictionary<string, HotspotSnapshot>();
+        private bool showHotspotsOnStartup;
         private readonly bool preview;
         private readonly string browserData;
         private readonly Icon panelIcon;
@@ -64,7 +71,8 @@ namespace NoNoStandalone
         public PanelHost(Action<string, bool> play, Func<CodexActivitySnapshot> status,
             Func<CodexActivitySnapshot> forceStatus, Func<bool> follow, Action<bool> setFollow,
             Func<PetAppearance> petAppearance, Action<string> setPetAppearance, Func<Task> translate,
-            bool preview = false, string browserData = null)
+            bool preview = false, string browserData = null, HotspotService hotspots = null,
+            Action<Uri> openHotspot = null, IHotspotSettings hotspotSettings = null)
         {
             this.play = play;
             this.status = status;
@@ -74,6 +82,9 @@ namespace NoNoStandalone
             this.petAppearance = petAppearance;
             this.setPetAppearance = setPetAppearance;
             this.translate = translate;
+            injectedHotspots = hotspots;
+            this.hotspotSettings = hotspotSettings ?? new LocalHotspotSettings();
+            this.openHotspot = openHotspot ?? (url => Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }));
             this.preview = preview;
             this.browserData = browserData ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NoNo", "PanelWebView");
@@ -92,6 +103,14 @@ namespace NoNoStandalone
                 ClipboardSessionHistory.Changed += ClipboardChanged;
             }
         }
+
+        internal void ShowHotspots()
+        {
+            showHotspotsOnStartup = true;
+            if (windowReady) Post(new { evt = "navigate-hotspots" });
+        }
+
+        internal Task<string> HotspotsUiTestScript(string script) => browser.CoreWebView2.ExecuteScriptAsync(script);
 
         protected override CreateParams CreateParams
         {
@@ -361,7 +380,7 @@ namespace NoNoStandalone
                 };
             }
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
-            core.Navigate(Origin + "/index.html");
+            core.Navigate(Origin + "/index.html" + (showHotspotsOnStartup ? "#hotspots" : ""));
         }
 
         private static bool IsPanelDocument(string value)
@@ -461,7 +480,9 @@ namespace NoNoStandalone
       box-shadow: none;
     }
   </style>
+  <link rel=""stylesheet"" href=""assets/hotspots-panel.css"">
   <script src=""assets/panel-native.js"" defer></script>
+  <script src=""assets/hotspots-panel.js"" defer></script>
 </head>";
                 string html = reader.ReadToEnd().Replace("</head>", desktopHead);
                 return new MemoryStream(Encoding.UTF8.GetBytes(html));
@@ -511,7 +532,8 @@ namespace NoNoStandalone
                         notes = startupNotes.Payload,
                         clips = ReadClipboard(),
                         keys = ReadHotkeys(),
-                        translation = ReadTranslation()
+                        translation = ReadTranslation(),
+                        hotspotsPage = showHotspotsOnStartup
                     };
                 case "panel-ready":
                     firstFrame.TrySetResult(true);
@@ -585,6 +607,27 @@ namespace NoNoStandalone
                 case "translate":
                     if (translate != null) await translate();
                     return null;
+                case "hotspots":
+                    return await ChangeHotspotsAsync(request);
+                case "hotspot-config":
+                    switch (Value(request, "action"))
+                    {
+                        case "read": return hotspotSettings.Read();
+                        case "edit":
+                            if (!PanelIsVisible || browser.Source?.Fragment != "#settings/hotspots")
+                                throw new InvalidOperationException("请在设置的「热点数据源」中编辑。");
+                            string source = Value(request, "source");
+                            if (!HotspotData.IsDomestic(source)) throw new InvalidOperationException("未知的热点数据源。");
+                            bool applied = await hotspotSettings.EditAsync(source);
+                            if (applied)
+                            {
+                                CloseHotspotsSession();
+                                if (injectedHotspots == null) HotspotService.ResetDefault();
+                                Post(new { evt = "hotspots-config-changed" });
+                            }
+                            return new { applied, state = hotspotSettings.Read() };
+                        default: throw new InvalidOperationException("未知的热点配置操作。");
+                    }
                 case "metrics":
                     return PanelIsVisible ? ReadMetrics() : null;
                 case "memory-ranking":
@@ -616,6 +659,75 @@ namespace NoNoStandalone
         {
             object value;
             return data.TryGetValue(key, out value) ? Convert.ToString(value) ?? "" : "";
+        }
+
+        private async Task<object> ChangeHotspotsAsync(Dictionary<string, object> request)
+        {
+            string action = Value(request, "action");
+            if (action == "leave") { CloseHotspotsSession(); return null; }
+            if (!PanelIsVisible) return null;
+            if (action == "enter")
+            {
+                CloseHotspotsSession();
+                hotspotSession = new System.Threading.CancellationTokenSource();
+                var session = hotspotSession;
+                var loaded = await Task.Run(() =>
+                {
+                    HotspotService service = injectedHotspots ?? HotspotService.Default;
+                    return new { service, data = HotspotData.Sources.Select(service.Read).ToArray() };
+                });
+                if (session != hotspotSession) return null;
+                hotspots = loaded.service;
+                foreach (var value in loaded.data) hotspotVisible[value.sourceId] = value;
+                return loaded.data;
+            }
+            if (hotspotSession == null) return null;
+            if (action == "open")
+            {
+                if (hotspotVisible.TryGetValue(Value(request, "source"), out HotspotSnapshot view))
+                {
+                    HotspotItem item = view.items.FirstOrDefault(value => value.itemId == Value(request, "itemId"));
+                    Uri url = HotspotData.WebUrl(item?.url);
+                    if (url != null) openHotspot(url);
+                }
+                return null;
+            }
+            if (action != "refresh") throw new InvalidOperationException("未知热点操作。");
+            string tab = Value(request, "tab");
+            string[] sources;
+            switch (tab)
+            {
+                case "all": sources = HotspotData.Sources; break;
+                case "domestic": sources = new[] { "baidu", "zhihu" }; break;
+                case "world": sources = new[] { "bbc" }; break;
+                case "tech": sources = new[] { "hn" }; break;
+                default: throw new InvalidOperationException("未知热点标签。");
+            }
+            bool manual = tab != "all";
+            var page = hotspotSession;
+            var token = page.Token;
+            await Task.WhenAll(sources.Select(async source =>
+            {
+                try
+                {
+                    HotspotSnapshot value = await hotspots.RefreshAsync(source, manual, token);
+                    if (page != hotspotSession || IsDisposed || !PanelIsVisible) return;
+                    hotspotVisible[source] = value;
+                    Post(new { evt = "hotspots-update", value, visit = Value(request, "visit") });
+                }
+                catch (OperationCanceledException) { }
+            }));
+            return null;
+        }
+
+        private void CloseHotspotsSession()
+        {
+            var page = hotspotSession;
+            hotspotSession = null;
+            hotspotVisible.Clear();
+            if (page == null) return;
+            page.Cancel();
+            page.Dispose();
         }
 
         private void Post(object value)
@@ -1165,6 +1277,7 @@ namespace NoNoStandalone
         {
             if (!firstFrameReady || Disposing || IsDisposed) return;
             bool visible = PanelIsVisible;
+            if (!visible) CloseHotspotsSession();
             Post(new { evt = "panel-visibility", visible });
             if (visible)
             {
@@ -1223,6 +1336,7 @@ namespace NoNoStandalone
         {
             if (disposing)
             {
+                CloseHotspotsSession();
                 StopStartupAnimation();
                 startupHandoff?.Dispose();
                 startupHandoff = null;

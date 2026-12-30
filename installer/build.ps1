@@ -3,7 +3,7 @@ param([switch]$StageOnly)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Version = "1.0.36"
+$Version = "1.0.41"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $standaloneProject = Join-Path $projectRoot "standalone\NoNoStandalone.csproj"
@@ -39,6 +39,13 @@ if ($quickTranslationSelfTest.ExitCode -ne 0) {
     $quickTranslationLog = Join-Path (Split-Path -Parent $standaloneExecutable) "NoNo-QuickTranslation.selftest.log"
     $details = if (Test-Path -LiteralPath $quickTranslationLog) { Get-Content -LiteralPath $quickTranslationLog -Raw } else { "No log was produced." }
     throw "NoNo quick translation self-test failed with exit code $($quickTranslationSelfTest.ExitCode).$([Environment]::NewLine)$details"
+}
+
+$hotspotsSelfTest = Start-Process -FilePath $standaloneExecutable -ArgumentList "--hotspots-self-test" -WindowStyle Hidden -Wait -PassThru
+if ($hotspotsSelfTest.ExitCode -ne 0) {
+    $hotspotsLog = Join-Path (Split-Path -Parent $standaloneExecutable) "NoNo-Hotspots.selftest.log"
+    $details = if (Test-Path -LiteralPath $hotspotsLog) { Get-Content -LiteralPath $hotspotsLog -Raw } else { "No log was produced." }
+    throw "NoNo hotspots self-test failed with exit code $($hotspotsSelfTest.ExitCode).$([Environment]::NewLine)$details"
 }
 
 $clipboardOcrSelfTest = Start-Process -FilePath $standaloneExecutable -ArgumentList "--clipboard-ocr-self-test" -WindowStyle Hidden -Wait -PassThru

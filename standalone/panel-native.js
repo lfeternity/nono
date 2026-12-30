@@ -426,6 +426,7 @@ async function notifyFirstFrame() {
 
 main.hidden = true;
 request("init").then(state => {
+  if (state.hotspotsPage) go("hotspots");
   preferences.follow = state.follow;
   preferences.startup = state.startup;
   activeSkin = state.skin;
