@@ -7,7 +7,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
 using OpenCvSharp;
 using Sdcb.PaddleInference;
 using Sdcb.PaddleOCR;
@@ -106,17 +105,6 @@ namespace NoNoStandalone
                 ProgramLog.Write("Clipboard OCR file", ex);
                 return Failed(SafeError(ex));
             }
-        }
-
-        public static Task WarmUpAsync()
-        {
-            return Task.Run(delegate
-            {
-                lock (Sync)
-                {
-                    EnsureServerEngine();
-                }
-            });
         }
 
         public static void Dispose()

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -887,9 +886,8 @@ namespace NoNoStandalone
             using (SaveFileDialog save = new SaveFileDialog { Filter = "PNG 图片|*.png", FileName = "剪贴板图片.png" })
             {
                 if (save.ShowDialog(this) != DialogResult.OK) return;
-                Bitmap image = ClipboardSessionHistory.EnsureImageLoaded(item);
-                if (image == null) throw new InvalidOperationException("无法读取图片。");
-                image.Save(save.FileName, ImageFormat.Png);
+                if (!File.Exists(item.ImagePath)) throw new InvalidOperationException("无法读取图片。");
+                File.Copy(item.ImagePath, save.FileName, true);
             }
         }
 

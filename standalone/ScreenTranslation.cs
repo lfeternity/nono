@@ -389,27 +389,6 @@ namespace NoNoStandalone
         private Exception initializationError;
         private bool disposed;
 
-        public Task WarmUpAsync()
-        {
-            return Task.Run(delegate
-            {
-                try
-                {
-                    using (Bitmap sample = new Bitmap(320, 80, PixelFormat.Format24bppRgb))
-                    using (Graphics graphics = Graphics.FromImage(sample))
-                    using (Font font = new Font("Microsoft YaHei UI", 20F, FontStyle.Regular, GraphicsUnit.Pixel))
-                    {
-                        graphics.Clear(Color.White);
-                        graphics.DrawString("NoNo OCR 你好", font, Brushes.Black, 8F, 18F);
-                        RecognizePaddle(sample, CancellationToken.None);
-                    }
-                }
-                catch
-                {
-                }
-            });
-        }
-
         public List<ScreenTextBlock> Recognize(Bitmap image, CancellationToken cancellationToken)
         {
             try
@@ -2016,7 +1995,6 @@ ConvertTo-Json -InputObject @($items) -Compress";
         private readonly Form owner;
         private readonly Action<string, bool> playAnimation;
         private readonly ExternalForegroundWindowTracker foregroundTracker;
-        private readonly PaddleScreenOcrEngine ocrEngine;
         private readonly OpenAiScreenTranslationProvider translationProvider;
         private CancellationTokenSource cancellation;
         private RegionSelectionForm selectionForm;
@@ -2042,15 +2020,9 @@ ConvertTo-Json -InputObject @($items) -Compress";
             this.owner = owner;
             this.playAnimation = playAnimation;
             foregroundTracker = new ExternalForegroundWindowTracker();
-            ocrEngine = new PaddleScreenOcrEngine();
             translationProvider = new OpenAiScreenTranslationProvider();
             State = ScreenTranslationState.Idle;
             StatusText = "空闲";
-        }
-
-        public Task WarmUpAsync()
-        {
-            return ocrEngine.WarmUpAsync();
         }
 
         public bool EditSettings(IWin32Window dialogOwner)
@@ -2151,7 +2123,7 @@ ConvertTo-Json -InputObject @($items) -Compress";
 
                     SetState(ScreenTranslationState.Recognizing, "正在识别文字", "running");
                     Task<List<ScreenTextBlock>> ocrTask = Task.Run(
-                        delegate { return ocrEngine.Recognize(selectedImage, token); }, token);
+                        delegate { return OcrWorker.RecognizeScreen(selectedImage, token); }, token);
                     Task<List<ScreenTextBlock>> uiaTask = Task.Run(
                         delegate { return ScreenUiTextExtractor.Extract(snapshot.TargetWindow, absoluteSelection, token); }, token);
                     await Task.WhenAll(ocrTask, uiaTask).ConfigureAwait(true);
@@ -2231,7 +2203,6 @@ ConvertTo-Json -InputObject @($items) -Compress";
             if (cancellation != null) cancellation.Cancel();
             CloseOverlay();
             foregroundTracker.Dispose();
-            ocrEngine.Dispose();
             if (cancellation != null) cancellation.Dispose();
             cancellation = null;
         }

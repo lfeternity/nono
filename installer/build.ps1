@@ -3,7 +3,7 @@ param([switch]$StageOnly)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Version = "1.0.47"
+$Version = "1.0.48"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $standaloneProject = Join-Path $projectRoot "standalone\NoNoStandalone.csproj"
@@ -53,6 +53,13 @@ if ($clipboardOcrSelfTest.ExitCode -ne 0) {
     $clipboardOcrLog = Join-Path (Split-Path -Parent $standaloneExecutable) "NoNo-ClipboardOcr.selftest.log"
     $details = if (Test-Path -LiteralPath $clipboardOcrLog) { Get-Content -LiteralPath $clipboardOcrLog -Raw } else { "No log was produced." }
     throw "NoNo clipboard OCR self-test failed with exit code $($clipboardOcrSelfTest.ExitCode).`n$details"
+}
+
+$ocrWorkerSelfTest = Start-Process -FilePath $standaloneExecutable -ArgumentList "--ocr-worker-self-test" -WindowStyle Hidden -Wait -PassThru
+if ($ocrWorkerSelfTest.ExitCode -ne 0) {
+    $ocrWorkerLog = Join-Path (Split-Path -Parent $standaloneExecutable) "NoNo-OcrWorker.selftest.log"
+    $details = if (Test-Path -LiteralPath $ocrWorkerLog) { Get-Content -LiteralPath $ocrWorkerLog -Raw } else { "No log was produced." }
+    throw "NoNo OCR worker self-test failed with exit code $($ocrWorkerSelfTest.ExitCode).`n$details"
 }
 
 $appDirectory = Split-Path -Parent $standaloneExecutable

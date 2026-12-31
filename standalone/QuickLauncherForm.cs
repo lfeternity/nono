@@ -19,6 +19,7 @@ namespace NoNoStandalone
         private const int EmptyHeight = 188;
         private const int WmDpiChanged = 0x02E0;
         private readonly WebView2 browser;
+        private readonly Timer releaseTimer = new Timer { Interval = 30000 };
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private List<QuickEntry> links = new List<QuickEntry>();
         private List<QuickEntry> apps = new List<QuickEntry>();
@@ -43,6 +44,25 @@ namespace NoNoStandalone
             };
             Controls.Add(browser);
             Deactivate += delegate { Hide(); };
+            releaseTimer.Tick += delegate
+            {
+                releaseTimer.Stop();
+                if (!Visible) Close();
+            };
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Disposing || IsDisposed) return;
+            // Retain the browser briefly for repeated shortcuts, not for the whole session.
+            releaseTimer.Enabled = !Visible;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) releaseTimer.Dispose();
+            base.Dispose(disposing);
         }
 
         protected override CreateParams CreateParams

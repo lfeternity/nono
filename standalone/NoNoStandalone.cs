@@ -27,6 +27,21 @@ namespace NoNoStandalone
         private static int Main(string[] args)
         {
             InstallExceptionHandlers();
+            if (HasFlag(args, OcrWorker.ScreenMode))
+            {
+                return OcrWorker.RunChild(OcrWorker.ScreenMode);
+            }
+
+            if (HasFlag(args, OcrWorker.ClipboardMode))
+            {
+                return OcrWorker.RunChild(OcrWorker.ClipboardMode);
+            }
+
+            if (HasFlag(args, "--ocr-worker-self-test"))
+            {
+                return OcrWorker.SelfTest();
+            }
+
             if (HasFlag(args, "--self-test"))
             {
                 return SelfTest.Run();
@@ -112,6 +127,7 @@ namespace NoNoStandalone
                 }
                 finally
                 {
+                    OcrWorker.Stop();
                     singleInstanceMutex.ReleaseMutex();
                 }
             }
@@ -861,7 +877,10 @@ namespace NoNoStandalone
         private const int BackgroundClipboardMonitorIntervalMs = 5000;
         private const int JumpTargetWidth = 180;
         private const int JumpTargetHeight = 190;
-        private readonly Dictionary<string, LayeredFrame> layeredFrameCache;
+        private readonly AnimationState idleState;
+        private readonly LayeredFrame[] idleLayeredFrames;
+        private AnimationState activeLayeredState;
+        private LayeredFrame[] activeLayeredFrames;
 
         private AnimationState state;
         private int frameIndex;
@@ -884,8 +903,9 @@ namespace NoNoStandalone
         {
             atlas = new PetAtlas();
             codexMonitor = new CodexActivityMonitor();
-            layeredFrameCache = new Dictionary<string, LayeredFrame>(StringComparer.OrdinalIgnoreCase);
-            state = atlas.GetState("idle");
+            idleState = atlas.GetState("idle");
+            idleLayeredFrames = new LayeredFrame[idleState.FrameCount];
+            state = idleState;
             frameIndex = 0;
             lastFrameTickMs = NativeMethods.GetTickCount64();
             scale = PetScaleSettingsStore.Load();
@@ -943,10 +963,6 @@ namespace NoNoStandalone
                 Render();
                 timer.Start();
                 clipboardMonitorTimer.Start();
-                System.Threading.Tasks.Task warmup = screenTranslation.WarmUpAsync();
-                warmup.ContinueWith(
-                    delegate(System.Threading.Tasks.Task completed) { GC.KeepAlive(completed.Exception); },
-                    System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted);
             };
         }
 
@@ -982,13 +998,21 @@ namespace NoNoStandalone
                     quickTranslationForm.Dispose();
                 }
 
+                if (launcherForm != null)
+                {
+                    launcherForm.Dispose();
+                }
+
+                if (panelForm != null)
+                {
+                    panelForm.Dispose();
+                }
+
                 if (screenTranslation != null)
                 {
                     screenTranslation.StateChanged -= OnScreenTranslationStateChanged;
                     screenTranslation.Dispose();
                 }
-
-                ClipboardImageOcrService.Dispose();
 
                 ClearLayeredFrameCache();
                 atlas.Dispose();
@@ -1662,6 +1686,12 @@ namespace NoNoStandalone
 
         private void TickCodexMonitor(bool force)
         {
+            if (!force && !followCodexStatus &&
+                (panelForm == null || !panelForm.Visible || panelForm.WindowState == FormWindowState.Minimized))
+            {
+                return;
+            }
+
             if (System.Threading.Interlocked.CompareExchange(ref codexPollInProgress, 1, 0) != 0)
             {
                 pendingForcedCodexPoll |= force;
@@ -2085,11 +2115,21 @@ namespace NoNoStandalone
         private LayeredFrame GetLayeredFrame(AnimationState animationState, int index, Size size)
         {
             int normalizedIndex = index % animationState.FrameCount;
-            string appearanceId = petAppearance == null ? "classic" : petAppearance.Id;
-            string key = animationState.Id + ":" + normalizedIndex.ToString(CultureInfo.InvariantCulture) + ":" +
-                appearanceId + ":" + size.Width.ToString(CultureInfo.InvariantCulture) + "x" + size.Height.ToString(CultureInfo.InvariantCulture);
-            LayeredFrame cached;
-            if (layeredFrameCache.TryGetValue(key, out cached))
+            // Keep the idle loop warm, but release GDI bitmaps from the previous action.
+            if (ReferenceEquals(animationState, idleState))
+            {
+                ReleaseActiveLayeredFrames();
+            }
+            else if (!ReferenceEquals(activeLayeredState, animationState))
+            {
+                ReleaseActiveLayeredFrames();
+                activeLayeredFrames = new LayeredFrame[animationState.FrameCount];
+                activeLayeredState = animationState;
+            }
+
+            LayeredFrame[] frames = ReferenceEquals(animationState, idleState) ? idleLayeredFrames : activeLayeredFrames;
+            LayeredFrame cached = frames[normalizedIndex];
+            if (cached != null)
             {
                 return cached;
             }
@@ -2097,13 +2137,11 @@ namespace NoNoStandalone
             bool ownsPrepared;
             Bitmap prepared = PrepareDisplayFrame(animationState, normalizedIndex, out ownsPrepared);
             Bitmap finalBitmap = prepared;
-            bool ownsFinal = ownsPrepared;
             try
             {
                 if (prepared.Size != size)
                 {
                     finalBitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
-                    ownsFinal = true;
                     using (Graphics graphics = Graphics.FromImage(finalBitmap))
                     {
                         graphics.CompositingMode = CompositingMode.SourceCopy;
@@ -2114,24 +2152,19 @@ namespace NoNoStandalone
                         graphics.DrawImage(prepared, new Rectangle(Point.Empty, size));
                     }
 
-                    if (ownsPrepared)
-                    {
-                        prepared.Dispose();
-                        ownsPrepared = false;
-                    }
                 }
 
                 LayeredFrame layeredFrame = new LayeredFrame(finalBitmap);
-                layeredFrameCache[key] = layeredFrame;
+                frames[normalizedIndex] = layeredFrame;
                 return layeredFrame;
             }
             finally
             {
-                if (ownsFinal)
+                if (!ReferenceEquals(finalBitmap, prepared))
                 {
                     finalBitmap.Dispose();
                 }
-                else if (ownsPrepared)
+                if (ownsPrepared)
                 {
                     prepared.Dispose();
                 }
@@ -2166,17 +2199,29 @@ namespace NoNoStandalone
 
         private void ClearLayeredFrameCache()
         {
-            if (layeredFrameCache == null)
+            ReleaseLayeredFrames(idleLayeredFrames);
+            ReleaseActiveLayeredFrames();
+        }
+
+        private void ReleaseActiveLayeredFrames()
+        {
+            ReleaseLayeredFrames(activeLayeredFrames);
+            activeLayeredFrames = null;
+            activeLayeredState = null;
+        }
+
+        private static void ReleaseLayeredFrames(LayeredFrame[] frames)
+        {
+            if (frames == null)
             {
                 return;
             }
 
-            foreach (LayeredFrame frame in layeredFrameCache.Values)
+            for (int i = 0; i < frames.Length; i++)
             {
-                frame.Dispose();
+                frames[i]?.Dispose();
+                frames[i] = null;
             }
-
-            layeredFrameCache.Clear();
         }
 
         private static bool ShouldNormalizeJumpFrame(AnimationState animationState)
@@ -6547,6 +6592,7 @@ namespace NoNoStandalone
         private static bool loaded;
         private static string bootKey;
         private static string lastClipboardSignature;
+        private static uint lastClipboardSequence;
         private static int captureInProgress;
 
         public static event EventHandler Changed;
@@ -6623,87 +6669,15 @@ namespace NoNoStandalone
             }
         }
 
-        private static bool CaptureCurrentLegacy()
-        {
-            EnsureLoaded();
-            try
-            {
-                if (Clipboard.ContainsText(TextDataFormat.UnicodeText))
-                {
-                    string text = Clipboard.GetText(TextDataFormat.UnicodeText);
-                    string signature = "T:" + HashText(text);
-                    lock (Gate)
-                    {
-                        if (String.Equals(signature, lastClipboardSignature, StringComparison.Ordinal))
-                        {
-                            return false;
-                        }
-
-                        ClipboardHistoryItem item = new ClipboardHistoryItem();
-                        item.Kind = "文本";
-                        item.Text = text;
-                        item.Length = text == null ? 0 : text.Length;
-                        item.CreatedAt = DateTime.Now;
-                        item.Signature = signature;
-                        TextItems.Insert(0, item);
-                        lastClipboardSignature = signature;
-                        SaveNoLock();
-                    }
-
-                    RaiseChanged();
-                    return true;
-                }
-
-                if (Clipboard.ContainsImage())
-                {
-                    using (Image image = Clipboard.GetImage())
-                    {
-                        if (image == null)
-                        {
-                            return false;
-                        }
-
-                        Bitmap copy = new Bitmap(image);
-                        byte[] data = ImageToPngBytes(copy);
-                        string signature = "I:" + HashBytes(data);
-                        lock (Gate)
-                        {
-                            if (String.Equals(signature, lastClipboardSignature, StringComparison.Ordinal))
-                            {
-                                copy.Dispose();
-                                return false;
-                            }
-
-                            Directory.CreateDirectory(ImagesRoot);
-                            ClipboardHistoryItem item = new ClipboardHistoryItem();
-                            item.Kind = "图片";
-                            item.Image = copy;
-                            item.Length = data.Length;
-                            item.CreatedAt = DateTime.Now;
-                            item.Signature = signature;
-                            item.ImagePath = Path.Combine(ImagesRoot, "clip-" + item.CreatedAt.Ticks.ToString(CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".png");
-                            File.WriteAllBytes(item.ImagePath, data);
-                            ApplyOcrResult(item, ClipboardImageOcrService.Recognize(copy));
-                            ImageItems.Insert(0, item);
-                            lastClipboardSignature = signature;
-                            SaveNoLock();
-                        }
-
-                        RaiseChanged();
-                        return true;
-                    }
-                }
-            }
-            catch
-            {
-            }
-
-            return false;
-        }
-
         public static Task<bool> CaptureCurrentAsync()
         {
             EnsureLoaded();
+            uint sequence = NativeMethods.GetClipboardSequenceNumber();
+            if (sequence != 0 && sequence == System.Threading.Volatile.Read(ref lastClipboardSequence))
+            {
+                return Task.FromResult(false);
+            }
+
             if (System.Threading.Interlocked.CompareExchange(ref captureInProgress, 1, 0) != 0)
             {
                 return Task.FromResult(false);
@@ -6719,7 +6693,7 @@ namespace NoNoStandalone
                     {
                         try
                         {
-                            return StoreText(text, capturedAt);
+                            return StoreText(text, capturedAt, sequence);
                         }
                         finally
                         {
@@ -6740,7 +6714,7 @@ namespace NoNoStandalone
                             {
                                 try
                                 {
-                                    return StoreImage(copy, capturedAt);
+                                    return StoreImage(copy, capturedAt, sequence);
                                 }
                                 finally
                                 {
@@ -6749,6 +6723,10 @@ namespace NoNoStandalone
                             });
                         }
                     }
+                }
+                else
+                {
+                    System.Threading.Volatile.Write(ref lastClipboardSequence, sequence);
                 }
             }
             catch
@@ -6759,7 +6737,7 @@ namespace NoNoStandalone
             return Task.FromResult(false);
         }
 
-        private static bool StoreText(string text, DateTime capturedAt)
+        private static bool StoreText(string text, DateTime capturedAt, uint sequence)
         {
             try
             {
@@ -6768,6 +6746,7 @@ namespace NoNoStandalone
                 {
                     if (String.Equals(signature, lastClipboardSignature, StringComparison.Ordinal))
                     {
+                        System.Threading.Volatile.Write(ref lastClipboardSequence, sequence);
                         return false;
                     }
 
@@ -6780,6 +6759,7 @@ namespace NoNoStandalone
                     TextItems.Insert(0, item);
                     lastClipboardSignature = signature;
                     SaveNoLock();
+                    System.Threading.Volatile.Write(ref lastClipboardSequence, sequence);
                 }
 
                 RaiseChanged();
@@ -6791,10 +6771,9 @@ namespace NoNoStandalone
             }
         }
 
-        private static bool StoreImage(Bitmap copy, DateTime capturedAt)
+        private static bool StoreImage(Bitmap copy, DateTime capturedAt, uint sequence)
         {
             string imagePath = null;
-            bool retained = false;
             ClipboardHistoryItem item = null;
             try
             {
@@ -6804,6 +6783,7 @@ namespace NoNoStandalone
                 {
                     if (String.Equals(signature, lastClipboardSignature, StringComparison.Ordinal))
                     {
+                        System.Threading.Volatile.Write(ref lastClipboardSequence, sequence);
                         return false;
                     }
                 }
@@ -6814,23 +6794,16 @@ namespace NoNoStandalone
 
                 lock (Gate)
                 {
-                    if (String.Equals(signature, lastClipboardSignature, StringComparison.Ordinal))
-                    {
-                        TryDeleteClipboardFile(imagePath);
-                        return false;
-                    }
-
                     item = new ClipboardHistoryItem();
                     item.Kind = "图片";
-                    item.Image = copy;
                     item.Length = data.Length;
                     item.CreatedAt = capturedAt;
                     item.Signature = signature;
                     item.ImagePath = imagePath;
                     ImageItems.Insert(0, item);
                     lastClipboardSignature = signature;
-                    retained = true;
                     SaveNoLock();
+                    System.Threading.Volatile.Write(ref lastClipboardSequence, sequence);
                 }
 
                 RaiseChanged();
@@ -6845,10 +6818,7 @@ namespace NoNoStandalone
             }
             finally
             {
-                if (!retained)
-                {
-                    copy.Dispose();
-                }
+                copy.Dispose();
             }
         }
 
@@ -6861,7 +6831,7 @@ namespace NoNoStandalone
 
             Task.Run<ClipboardOcrResult>(delegate
             {
-                return ClipboardImageOcrService.RecognizeFile(imagePath);
+                return OcrWorker.RecognizeClipboard(imagePath);
             }).ContinueWith(
                 delegate(Task<ClipboardOcrResult> completed)
                 {
@@ -6940,7 +6910,7 @@ namespace NoNoStandalone
 
             return Task.Run<bool>(delegate
             {
-                ClipboardOcrResult result = ClipboardImageOcrService.RecognizeFile(imagePath);
+                ClipboardOcrResult result = OcrWorker.RecognizeClipboard(imagePath);
                 lock (Gate)
                 {
                     if (!ImageItems.Contains(item))
@@ -6999,6 +6969,7 @@ namespace NoNoStandalone
                 ClearItemsNoLock();
                 ClearFilesNoLock();
                 lastClipboardSignature = null;
+                System.Threading.Volatile.Write(ref lastClipboardSequence, 0);
                 loaded = false;
             }
 
@@ -11792,6 +11763,9 @@ $result.Text";
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetClipboardSequenceNumber();
 
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
