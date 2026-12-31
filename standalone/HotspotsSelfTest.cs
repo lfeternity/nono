@@ -16,6 +16,7 @@ namespace NoNoStandalone
     {
         private sealed class Fixture : HttpMessageHandler
         {
+            public readonly GitHubHotspotFixture GitHub = new GitHubHotspotFixture();
             public int Baidu, Zhihu, Bbc, Hn, Items, Peak;
             public volatile bool Offline, RateLimited, BadFeed, SlowFeed, PauseDomestic, MissingZhihu, NetworkDown;
             public volatile bool GatewayStarted;
@@ -23,6 +24,8 @@ namespace NoNoStandalone
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             {
                 if (NetworkDown) throw new HttpRequestException("fixture network unavailable");
+                if (request.RequestUri.Host == "api.github.com" || request.RequestUri.Host == "github.com")
+                    return await GitHub.Respond(request, token);
                 string path = request.RequestUri.AbsolutePath;
                 if (path.EndsWith("/baidu"))
                 {
@@ -93,7 +96,11 @@ namespace NoNoStandalone
             string root = Root();
             var report = new List<string>();
             int exit = 0;
-            try { RunAsync(root, report).GetAwaiter().GetResult(); }
+            try
+            {
+                RunAsync(root, report).GetAwaiter().GetResult();
+                GitHubHotspotsSelfTest.RunAsync(Path.Combine(root, "github"), report).GetAwaiter().GetResult();
+            }
             catch (Exception ex) { report.Add("FAIL " + ex); exit = 21; }
             finally { File.WriteAllLines(Report("NoNo-Hotspots.selftest.log"), report); Clean(root); }
             return exit;
@@ -109,7 +116,7 @@ namespace NoNoStandalone
                 var service = new HotspotService(root, provider, () => now);
                 var none = CancellationToken.None;
                 Check(service.Read("baidu").status == "empty" && fixture.Baidu == 0, "Initial read did not stay offline");
-                var data = await Task.WhenAll(HotspotData.Sources.Select(id => service.RefreshAsync(id, false, none)));
+                var data = await Task.WhenAll(HotspotData.LegacySources.Select(id => service.RefreshAsync(id, false, none)));
                 var baidu = data[0];
                 Check(baidu.items.Select(item => item.rank).SequenceEqual(new int?[] { 2, 5 }) &&
                     data[1].items[0].title == "知乎样本", "Domestic filtering, labels or ranks");
@@ -145,7 +152,7 @@ namespace NoNoStandalone
                 fixture.BadFeed = true;
                 string bbcFile = Path.Combine(root, "bbc.json");
                 string originalBbc = File.ReadAllText(bbcFile);
-                var mixed = await Task.WhenAll(HotspotData.Sources.Take(3).Select(id => restored.RefreshAsync(id, false, none)));
+                var mixed = await Task.WhenAll(HotspotData.LegacySources.Take(3).Select(id => restored.RefreshAsync(id, false, none)));
                 Check(mixed[0].status == "stale" && mixed[1].status == "ready" && mixed[2].status == "stale" &&
                     File.ReadAllText(bbcFile) == originalBbc, "Source isolation or malformed RSS overwrote cache");
                 now = now.AddMinutes(2);
@@ -254,7 +261,8 @@ namespace NoNoStandalone
                         {
                             if (step == 0)
                             {
-                                Check(fixture.Baidu == 0 && fixture.Bbc == 0, "Non-hotspot page made a request");
+                                Check(fixture.Baidu == 0 && fixture.Bbc == 0 && fixture.GitHub.TopCalls == 0 &&
+                                    fixture.GitHub.WeeklyCalls == 0, "Non-hotspot page made a request");
                                 Check(await form.HotspotsUiTestScript("!!document.querySelector('#nav a[href=\"#hotspots\"]')") ==
                                     "true", "Hotspot sidebar missing");
                                 form.ShowHotspots();
@@ -426,7 +434,76 @@ namespace NoNoStandalone
                                 Check(await form.HotspotsUiTestScript(
                                     "document.querySelector('.hot-source [role=\"status\"]').textContent.startsWith('上次成功于 ')") == "true",
                                     "Domestic hotspots must preserve the last successful time without the cache label.");
-                                message = "PASS WebView2 domestic-only gateway start/stop, pending state, failure/retry, retained items, paused refresh and restart; hotspot routes, settings, links and offline/stale labels";
+                                Check(fixture.GitHub.TopCalls == 0 && fixture.GitHub.WeeklyCalls == 0,
+                                    "Domestic, international or technology tab fetched GitHub.");
+                                fixture.NetworkDown = false;
+                                opened = null;
+                                await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"tab:github\"]').click()");
+                                step++;
+                            }
+                            else if (step == 14 && await form.HotspotsUiTestScript(
+                                "location.hash === '#hotspots/github' && document.querySelectorAll('.hot-item').length === 50 && " +
+                                "document.querySelector('.hot-item:last-child .hot-rank').textContent === '#50'") == "true")
+                            {
+                                Check(fixture.GitHub.TopCalls == 1 && fixture.GitHub.WeeklyCalls == 0 &&
+                                    await form.HotspotsUiTestScript("document.querySelector('.hot-description').textContent === '<b>fixture description</b>' && " +
+                                        "!document.querySelector('.hot-description b') && !!document.querySelector('.hot-meta')?.textContent.includes('累计')") == "true",
+                                    "GitHub Top 50 source, rendering or plain-text description.");
+                                await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"source:github-weekly\"]').click()");
+                                step++;
+                            }
+                            else if (step == 15 && await form.HotspotsUiTestScript(
+                                "document.querySelectorAll('.hot-item').length === 13 && " +
+                                "document.querySelector('.hot-title')?.textContent === 'fixture/week-a' && " +
+                                "document.querySelector('[data-hot-key=\"github-sort:original\"]').getAttribute('aria-pressed') === 'true'") == "true")
+                            {
+                                Check(fixture.GitHub.TopCalls == 1 && fixture.GitHub.WeeklyCalls == 1, "GitHub source switching made extra requests.");
+                                Check(await form.HotspotsUiTestScript(
+                                    "window.weeklyStamp = document.querySelector('.hot-status').textContent;" +
+                                    "document.querySelector('[data-hot-key=\"github-sort:surge\"]').focus();" +
+                                    "document.querySelector('[data-hot-key=\"github-sort:surge\"]').click();" +
+                                    "Array.from(document.querySelectorAll('.hot-title'), x=>x.textContent).join(',') === " +
+                                    "'fixture/week-b,fixture/week-c,fixture/week-a,fixture/week-e' && " +
+                                    "document.querySelector('.hot-rank').textContent === '#1' && " +
+                                    "document.querySelector('.hot-meta').textContent.includes('GitHub #2 · 本周 +400 Star') && " +
+                                    "document.querySelector('.hot-github-details').textContent.includes('仅统计 GitHub 周榜入选项目') && " +
+                                    "document.querySelector('.hot-status').textContent === window.weeklyStamp && " +
+                                    "document.activeElement.dataset.hotKey === 'github-sort:surge' && " +
+                                    "document.activeElement.getAttribute('aria-pressed') === 'true'") == "true",
+                                    "GitHub surge order/tie/unknown handling, original rank, focus or timestamp.");
+                                await form.HotspotsUiTestScript("document.querySelector('.hot-title').click()");
+                                step++;
+                            }
+                            else if (step == 16 && opened != null)
+                            {
+                                Check(opened.AbsoluteUri == "https://github.com/fixture/week-b" && fixture.GitHub.WeeklyCalls == 1,
+                                    "Surge sorting changed item identity or fetched again.");
+                                opened = null;
+                                Check(await form.HotspotsUiTestScript(
+                                    "document.querySelector('[data-hot-key=\"github-sort:original\"]').click();" +
+                                    "document.querySelector('[data-hot-key=\"open-github-weekly\"]').click();" +
+                                    "document.querySelectorAll('.hot-item').length === 13 && " +
+                                    "document.querySelector('.hot-title').textContent === 'fixture/week-a' && " +
+                                    "document.querySelector('.hot-status').textContent === window.weeklyStamp") == "true",
+                                    "Switching back from surge did not preserve the original snapshot.");
+                                step++;
+                            }
+                            else if (step == 17 && opened != null)
+                            {
+                                Check(opened.AbsoluteUri == GitHubHotspots.WeeklyUrl && fixture.GitHub.WeeklyCalls == 1,
+                                    "Weekly source link or local-only sort.");
+                                fixture.GitHub.WeeklyMode = "login";
+                                await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"refresh\"]').click()");
+                                step++;
+                            }
+                            else if (step == 18 && await form.HotspotsUiTestScript(
+                                "document.querySelector('.hot-status')?.textContent?.includes('上次成功于') && " +
+                                "document.querySelector('.hot-status').textContent.includes('数据源暂不可用') && " +
+                                "document.querySelectorAll('.hot-item').length === 13") == "true")
+                            {
+                                Check(fixture.GitHub.TopCalls == 1 && fixture.GitHub.WeeklyCalls == 2,
+                                    "Manual GitHub refresh did not target only weekly.");
+                                message = "PASS WebView2 legacy hotspots/gateway; GitHub tab, Top 50, Weekly, local surge order/focus/links, active-only refresh and stale fallback";
                                 exit = 0;
                                 timer.Stop();
                                 form.Close();

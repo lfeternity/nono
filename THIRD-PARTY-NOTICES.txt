@@ -1,7 +1,7 @@
 NoNo Desktop Pet - Third-Party Notices
 ======================================
 
-The screen-region translation and clipboard OCR features include or use the following
+The screen-region translation, clipboard OCR and GitHub hotspots features include or use the following
 third-party software and model data. Copyright remains with the respective
 authors. The listed licenses permit local and commercial use subject to their
 terms.
@@ -37,6 +37,29 @@ Source: https://github.com/dotnet/runtime
 
 Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 MIT License: https://opensource.org/license/mit
+
+Html Agility Pack (used to parse GitHub Trending)
+Source: https://github.com/zzzprojects/html-agility-pack
+The MIT License (MIT)
+Copyright © ZZZ Projects Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 No screenshot image is sent to a translation provider by this feature. Only
 OCR text that passes the local sensitive-text filters is submitted to the

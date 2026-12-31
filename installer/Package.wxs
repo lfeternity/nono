@@ -83,6 +83,11 @@
       <RegistryValue Root="HKCU" Key="Software\NoNo Project\NoNo Desktop Pet" Name="PanelWebViewRuntimeFiles" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
+    <Component Id="GitHubHotspotsRuntime" Directory="InstallFolder" Guid="{915E0EC7-1B8E-49D5-BB7C-55875688207B}">
+      <File Id="HtmlAgilityPackManaged" Source="$(var.AppDir)\HtmlAgilityPack.dll" />
+      <RegistryValue Root="HKCU" Key="Software\NoNo Project\NoNo Desktop Pet" Name="GitHubHotspotsRuntimeFiles" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
     <Component Id="ScreenTranslationManagedRuntime" Directory="InstallFolder" Guid="{D1BFF9A3-5E9D-4A41-BFCE-EBA0FCF325EF}">
       <File Id="OpenCvSharpManaged" Source="$(var.AppDir)\OpenCvSharp.dll" />
       <File Id="PaddleInferenceManaged" Source="$(var.AppDir)\Sdcb.PaddleInference.dll" />
@@ -185,6 +190,7 @@
     <Feature Id="MainFeature" Title="NoNo Desktop Pet" Level="1">
       <ComponentRef Id="MainApplication" />
       <ComponentRef Id="PanelWebViewRuntime" />
+      <ComponentRef Id="GitHubHotspotsRuntime" />
       <ComponentRef Id="ScreenTranslationManagedRuntime" />
       <ComponentRef Id="ScreenTranslationNativeRuntime" />
       <ComponentRef Id="ClipboardOcrModelMetadata" />

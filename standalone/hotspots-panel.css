@@ -28,6 +28,10 @@
 .hot-title:hover { text-decoration: underline; }
 .hot-rank { grid-column: 1; grid-row: 1 / span 2; min-width: 32px; font-variant-numeric: tabular-nums; }
 .hot-meta { grid-column: 2; }
+.hot-github-details { margin: 8px 0 12px; }
+.hot-github-details .tabs { display: inline-flex; flex-wrap: wrap; }
+.hot-list-note { margin: 6px 0; font-size: .85em; }
+.hot-description { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hot-empty { margin: 14px 0 10px; }
 .hot-config-body { padding: 0 16px 6px; }
 .hot-config-body > p { margin: 4px 0 12px; }

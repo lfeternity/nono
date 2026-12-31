@@ -1,15 +1,24 @@
 "use strict";
 
 (() => {
-  const labels = {baidu:"百度千帆搜索", zhihu:"知乎热榜", bbc:"BBC World", hn:"Hacker News"};
+  const githubTop = "github-top";
+  const githubWeekly = "github-weekly";
+  const labels = {baidu:"百度千帆搜索", zhihu:"知乎热榜", bbc:"BBC World", hn:"Hacker News",
+    [githubTop]:"Star 总榜 Top 50", [githubWeekly]:"每周趋势"};
   const groups = {
     domestic:{label:"国内热点", sources:["baidu","zhihu"]},
     world:{label:"国际新闻", sources:["bbc"]},
     tech:{label:"科技热榜", sources:["hn"]},
+    github:{label:"GitHub", sources:[githubTop,githubWeekly]},
   };
   const dateFormat = new Intl.DateTimeFormat("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  const numberFormat = new Intl.NumberFormat("zh-CN");
   const views = new Map();
+  const githubFlights = new Map();
   let domestic = "baidu";
+  let github = githubTop;
+  let weeklySort = "original";
+  let lastTab;
   let visible = false;
   let entered = false;
   let ready = false;
@@ -28,7 +37,7 @@
   let gatewayRevision = 0;
 
   paths.hotspots = '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 15h8M8 12h8M8 9h4"/>';
-  pages.hotspots = {name:"今日热点", icon:"hotspots", intro:"浏览国内热点、国际新闻和科技热门。"};
+  pages.hotspots = {name:"今日热点", icon:"hotspots", intro:"浏览国内热点、国际新闻、科技热门和 GitHub 榜单。"};
   commands.push(["今日热点","hotspots","go:hotspots",pages.hotspots.intro]);
   const oldFrame = renderFrame;
   renderFrame = page => {
@@ -174,15 +183,28 @@
     }
   }
 
+  function activeTab() {
+    const {sub} = route();
+    return Object.hasOwn(groups,sub) ? sub : "domestic";
+  }
+
+  function knownStars(value) { return Number.isSafeInteger(value) && value >= 0; }
+
   function paint() {
     if (route().page !== "hotspots") return;
     const content = document.querySelector("#hotspots-content");
     if (!content) return;
     const previous = content.contains(document.activeElement) ? document.activeElement.dataset.hotKey : null;
-    const tab = Object.hasOwn(groups,route().sub) ? route().sub : "domestic";
-    const sources = groups[tab].sources;
+    const scroll = main.scrollTop;
+    const tab = activeTab();
+    const isGitHub = tab === "github";
+    const sources = isGitHub ? [github] : groups[tab].sources;
     const source = tab === "domestic" ? domestic : sources[0];
     const view = views.get(source);
+    const surge = source === githubWeekly && weeklySort === "surge";
+    const entryList = view?.items || [];
+    const entries = surge ? entryList.filter(item => knownStars(item.starsThisWeek))
+      .sort((a,b) => b.starsThisWeek - a.starsThisWeek || a.rank - b.rank) : entryList;
     const row = node("div","hot-toolbar");
     const tabs = node("div","tabs");
     tabs.setAttribute("role","group");
@@ -202,9 +224,12 @@
       (gatewayState.managed || gatewayState.baidu || gatewayState.zhihu);
     const changingLocal = tab === "domestic" && !!gatewayOperation;
     const localOffline = localControls && !gatewayState.running;
-    const isRefreshing = !localOffline && (!!manual || (!!automatic && (!view?.items?.length && view?.status !== "unconfigured")));
-    const refresh = button(isRefreshing ? "刷新中…" : "刷新","refresh",() => refreshPage(tab));
-    refresh.disabled = !ready || changingLocal || localOffline || !!manual || !anyEnabled || onCooldown;
+    const githubFlight = githubFlights.get(source);
+    const isRefreshing = isGitHub ? !!githubFlight && (githubFlight.manual || !entryList.length)
+      : !localOffline && (!!manual || (!!automatic && (!entryList.length && view?.status !== "unconfigured")));
+    const refreshCurrent = () => isGitHub ? refreshGitHub(source,true) : refreshPage(tab);
+    const refresh = button(isRefreshing ? "刷新中…" : "刷新","refresh",refreshCurrent);
+    refresh.disabled = !ready || changingLocal || localOffline || (isGitHub ? !!githubFlight : !!manual) || !anyEnabled || onCooldown;
     if (localOffline) refresh.title = "本机网关未运行";
     else if (onCooldown && anyEnabled) refresh.title = "暂未到下次刷新时间";
     const tools = node("div","hot-toolbar-actions");
@@ -216,15 +241,34 @@
       gateway.disabled = !ready || changingLocal || (!stopping && gatewayState.running);
       tools.append(gateway);
     }
-    tools.append(button("编辑配置","edit-config",() => {
+    if (!isGitHub) tools.append(button("编辑配置","edit-config",() => {
       returnRoute = "hotspots/" + tab;
       settingState = undefined;
       go(configRoute);
-    },"btn flat"),refresh);
+    },"btn flat"));
+    tools.append(refresh);
     row.append(tabs,tools);
 
     const info = node("div","hot-source");
-    if (tab === "domestic") {
+    if (isGitHub) {
+      const chooser = node("div","tabs hot-sources");
+      chooser.setAttribute("role","group");
+      chooser.setAttribute("aria-label","GitHub 榜单");
+      for (const id of groups.github.sources) {
+        const option = button(labels[id],"source:"+id,() => {
+          if (github === id) return;
+          github = id;
+          paint();
+          refreshGitHub(id,false);
+        },"");
+        option.setAttribute("aria-pressed",String(source === id));
+        chooser.append(option);
+      }
+      info.append(chooser);
+      if (source === githubWeekly) info.append(button("查看 GitHub 周榜","open-github-weekly",() => {
+        request("hotspots",{action:"open-github-weekly"}).catch(report);
+      },"btn flat"));
+    } else if (tab === "domestic") {
       const chooser = node("div","tabs hot-sources");
       chooser.setAttribute("role","group");
       chooser.setAttribute("aria-label","国内热点来源");
@@ -239,46 +283,97 @@
     }
     const fetched = stamp(view?.fetchedAt);
     const updated = stamp(view?.updatedAt);
-    const text = fetched ? (view.status === "stale" || localOffline ? "上次成功于 " + fetched : "最近获取 " + fetched)
-      : view?.status === "rate-limited" ? "数据源限流，请稍后重试" : "";
-    const status = node("span","soft",text + (updated ? " · 源更新 " + updated : ""));
+    const limited = view?.status === "rate-limited" || view?.failureReason === "rate-limited";
+    const failure = limited ? "数据源限流，请稍后重试"
+      : isGitHub && (view?.status === "unavailable" || view?.failureReason === "unavailable") ? "数据源暂不可用" : "";
+    const text = fetched ? (view.status === "stale" || localOffline ? "上次成功于 " + fetched : "最近获取 " + fetched) : "";
+    const status = node("span","soft hot-status",[text, failure, updated ? "源更新 " + updated : ""].filter(Boolean).join(" · "));
     status.setAttribute("role","status");
-    if (text || updated) info.append(status);
+    if (text || updated || failure) info.append(status);
+
+    const details = node("div","hot-github-details");
+    if (source === githubWeekly) {
+      const order = node("div","tabs");
+      order.setAttribute("role","group");
+      order.setAttribute("aria-label","每周趋势排序");
+      for (const [id,label] of [["original","GitHub 排名"],["surge","Star 飙升"]]) {
+        const option = button(label,"github-sort:"+id,() => { weeklySort = id; paint(); },"");
+        option.setAttribute("aria-pressed",String(weeklySort === id));
+        order.append(option);
+      }
+      details.append(order, node("p","soft hot-list-note",surge
+        ? (view?.truncated ? "仅统计 GitHub 周榜前 100 条，按本周新增 Star 排序。"
+          : "仅统计 GitHub 周榜入选项目，按本周新增 Star 排序。")
+        : (view?.truncated ? "保留 GitHub 周榜原排名，仅显示前 100 条。" : "保留 GitHub 周榜原排名。")));
+      if (surge && entryList.length > entries.length)
+        details.append(node("p","soft hot-list-note",(entryList.length - entries.length)+" 个项目未公布本周新增 Star。"));
+    } else if (source === githubTop) {
+      details.append(node("p","soft hot-list-note","公开非 fork 仓库，按累计 Star 降序。"));
+    }
 
     const list = node("div","hot-body");
     list.setAttribute("aria-busy",String(isRefreshing));
-    if (view?.items?.length) {
+    if (entries.length) {
       const results = node("ul","hot-list");
-      results.setAttribute("aria-label",labels[source]);
-      for (const item of view.items) {
+      results.setAttribute("aria-label",surge ? "Star 飙升" : labels[source]);
+      for (const [index,item] of entries.entries()) {
         const li = node("li","hot-item");
-        if (item.rank) li.append(node("span","hot-rank","#"+item.rank));
+        if (item.rank) li.append(node("span","hot-rank","#"+(surge ? index+1 : item.rank)));
         const title = button(item.title,"item:"+item.itemId,() => {
           request("hotspots",{action:"open",source,itemId:item.itemId}).catch(report);
         },"hot-title");
-        const target = item.linkType === "search" ? "在百度搜索" : item.linkType === "discussion" ? "打开讨论" : "打开原文";
+        const target = isGitHub ? "打开 GitHub 仓库" :
+          item.linkType === "search" ? "在百度搜索" : item.linkType === "discussion" ? "打开讨论" : "打开原文";
         title.title = target;
         title.setAttribute("aria-label",item.title+" · "+target);
         const published = stamp(item.publishedAt);
-        li.append(title,node("small","soft hot-meta",[labels[source], published, target].filter(Boolean).join(" · ")));
+        const meta = isGitHub ? [
+          surge ? "GitHub #"+item.rank : "",
+          source === githubWeekly && knownStars(item.starsThisWeek) ? "本周 +"+numberFormat.format(item.starsThisWeek)+" Star" : "",
+          knownStars(item.starsTotal) ? "累计 "+numberFormat.format(item.starsTotal)+" Star" : "", item.language
+        ] : [labels[source], published, target];
+        li.append(title,node("small","soft hot-meta",meta.filter(Boolean).join(" · ")));
+        if (isGitHub && item.description) {
+          const description = node("small","soft hot-description",item.description);
+          description.title = item.description;
+          li.append(description);
+        }
         results.append(li);
       }
       list.append(results);
     } else {
       const notReady = view?.status === "unconfigured";
-      const message = notReady ? (source === "baidu" ? "尚未配置百度千帆搜索。" : "尚未配置知乎数据源。")
+      const message = surge && entryList.length ? "暂无可用于排序的本周新增 Star"
+        : notReady ? (source === "baidu" ? "尚未配置百度千帆搜索。" : "尚未配置知乎数据源。")
         : changingLocal || isRefreshing || !ready ? "正在读取热点…"
-        : localOffline ? "本机网关未运行，启动后即可刷新国内热点。" : "暂无可显示的热点";
+        : localOffline ? "本机网关未运行，启动后即可刷新国内热点。"
+        : isGitHub && failure ? failure : "暂无可显示的热点";
       list.append(node("p","soft hot-empty",message));
-      if (ready && !isRefreshing && !changingLocal && !localOffline && !notReady && !onCooldown)
-        list.append(button("重试","retry",() => refreshPage(tab)));
+      if (!entryList.length && ready && !isRefreshing && !changingLocal && !localOffline && !notReady && !onCooldown)
+        list.append(button("重试","retry",refreshCurrent));
     }
-    content.replaceChildren(row,info,list);
+    content.replaceChildren(row,info,...(isGitHub ? [details] : []),list);
+    main.scrollTop = scroll;
     if (previous) {
       const replacement = [...content.querySelectorAll("button")].find(element =>
         element.dataset.hotKey === previous && !element.disabled);
       if (replacement) replacement.focus({preventScroll:true});
     }
+  }
+
+  function refreshGitHub(source, manual) {
+    if (!entered || !ready || activeTab() !== "github" || source !== github || githubFlights.has(source)) return;
+    if (Date.parse(views.get(source)?.retryAt) > Date.now()) return;
+    const epoch = visit;
+    githubFlights.set(source,{manual});
+    request("hotspots",{action:"refresh",tab:source,mode:manual ? "manual" : "auto",visit:epoch}).catch(error => {
+      if (epoch === visit && activeTab() === "github" && github === source) report(error);
+    }).finally(() => {
+      if (epoch !== visit) return;
+      githubFlights.delete(source);
+      if (activeTab() === "github" && github === source) paint();
+    });
+    paint();
   }
 
   function refreshPage(tab = "all") {
@@ -300,7 +395,16 @@
   function syncRoute(refreshTab = "all") {
     if (visible && route().page === "hotspots") {
       loadGatewayStatus();
-      if (entered) return;
+      const tab = activeTab();
+      const prior = lastTab;
+      lastTab = tab;
+      if (entered) {
+        if (prior !== tab) {
+          if (tab === "github") refreshGitHub(github,false);
+          else if (prior === "github") refreshPage();
+        }
+        return;
+      }
       entered = true;
       const epoch = ++visit;
       request("hotspots",{action:"enter"}).then(data => {
@@ -309,11 +413,15 @@
         (data || []).forEach(value => views.set(value.sourceId,value));
         ready = true;
         paint();
-        refreshPage(refreshTab);
+        if (activeTab() === "github") refreshGitHub(github,false);
+        else refreshPage(refreshTab);
         let ticks = 0;
         timer = setInterval(() => {
           loadGatewayStatus();
-          if (++ticks % 6 === 0) refreshPage();
+          if (++ticks % 6 === 0) {
+            if (activeTab() === "github") refreshGitHub(github,false);
+            else refreshPage();
+          }
           else paint();
         },10000);
       }).catch(error => {
@@ -326,6 +434,8 @@
       entered = false;
       ready = false;
       automatic = manual = undefined;
+      githubFlights.clear();
+      lastTab = undefined;
       clearInterval(timer);
       ++visit;
       request("hotspots",{action:"leave"}).catch(() => {});
@@ -342,6 +452,8 @@
       if (entered) {
         entered = ready = false;
         automatic = manual = undefined;
+        githubFlights.clear();
+        lastTab = undefined;
         clearInterval(timer);
         ++visit;
         syncRoute(event.data.refreshDomestic ? "domestic" : "all");
@@ -353,7 +465,8 @@
     }
     if (evt === "hotspots-update" && entered && Number(event.data.visit) === visit && value) {
       views.set(value.sourceId,value);
-      paint();
+      const fromGitHub = value.sourceId === githubTop || value.sourceId === githubWeekly;
+      if (activeTab() === "github" ? fromGitHub && value.sourceId === github : !fromGitHub) paint();
     }
   });
 })();

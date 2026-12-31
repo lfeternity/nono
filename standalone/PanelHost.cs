@@ -714,12 +714,20 @@ namespace NoNoStandalone
                 return loaded.data;
             }
             if (hotspotSession == null) return null;
+            bool githubPage = browser.Source?.Fragment == "#hotspots/github";
+            if (action == "open-github-weekly")
+            {
+                if (githubPage) openHotspot(new Uri(GitHubHotspots.WeeklyUrl));
+                return null;
+            }
             if (action == "open")
             {
-                if (hotspotVisible.TryGetValue(Value(request, "source"), out HotspotSnapshot view))
+                string source = Value(request, "source");
+                bool github = GitHubHotspots.IsSource(source);
+                if ((!github || githubPage) && hotspotVisible.TryGetValue(source, out HotspotSnapshot view))
                 {
                     HotspotItem item = view.items.FirstOrDefault(value => value.itemId == Value(request, "itemId"));
-                    Uri url = HotspotData.WebUrl(item?.url);
+                    Uri url = github ? GitHubHotspots.RepositoryUrl(item?.url) : HotspotData.WebUrl(item?.url);
                     if (url != null) openHotspot(url);
                 }
                 return null;
@@ -727,16 +735,24 @@ namespace NoNoStandalone
             if (action != "refresh") throw new InvalidOperationException("未知热点操作。");
             string tab = Value(request, "tab");
             string[] sources;
+            bool manual = tab != "all";
             switch (tab)
             {
-                case "all": sources = HotspotData.Sources; break;
+                case "all": sources = HotspotData.LegacySources; break;
                 case "domestic": sources = new[] { "baidu", "zhihu" }; break;
                 case "world": sources = new[] { "bbc" }; break;
                 case "tech": sources = new[] { "hn" }; break;
+                case GitHubHotspots.Top:
+                case GitHubHotspots.Weekly:
+                    if (!githubPage) return null;
+                    string mode = Value(request, "mode");
+                    if (mode != "manual" && mode != "auto") throw new InvalidOperationException("未知 GitHub 刷新方式。");
+                    manual = mode == "manual";
+                    sources = new[] { tab };
+                    break;
                 default: throw new InvalidOperationException("未知热点标签。");
             }
             if (domesticGatewayPaused) sources = sources.Where(source => !HotspotData.IsDomestic(source)).ToArray();
-            bool manual = tab != "all";
             var page = hotspotSession;
             var token = page.Token;
             await Task.WhenAll(sources.Select(async source =>

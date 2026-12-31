@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -24,6 +25,10 @@ namespace NoNoStandalone
         public string linkType { get; set; }
         public int? rank { get; set; }
         public string publishedAt { get; set; }
+        public string description { get; set; }
+        public string language { get; set; }
+        public long? starsTotal { get; set; }
+        public long? starsThisWeek { get; set; }
     }
 
     internal sealed class HotspotSnapshot
@@ -33,18 +38,28 @@ namespace NoNoStandalone
         public string updatedAt { get; set; }
         public string status { get; set; }
         public string retryAt { get; set; }
+        public string failureReason { get; set; }
+        public bool? truncated { get; set; }
         public HotspotItem[] items { get; set; }
     }
 
     internal static class HotspotData
     {
-        public static readonly string[] Sources = { "baidu", "zhihu", "bbc", "hn" };
+        public static readonly string[] LegacySources = { "baidu", "zhihu", "bbc", "hn" };
+        public static readonly string[] Sources = LegacySources.Concat(new[] { GitHubHotspots.Top, GitHubHotspots.Weekly }).ToArray();
         public const int MaxBytes = 1024 * 1024;
         public const int CacheSize = 30;
         public const int DisplaySize = 15;
         public static readonly TimeSpan Freshness = TimeSpan.FromMinutes(15);
         public static readonly TimeSpan Retention = TimeSpan.FromHours(24);
         public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(1);
+        public static int CacheLimit(string id) => id == GitHubHotspots.Top ? GitHubHotspots.TopCount :
+            id == GitHubHotspots.Weekly ? GitHubHotspots.WeeklyLimit : CacheSize;
+        public static int DisplayLimit(string id) => GitHubHotspots.IsSource(id) ? CacheLimit(id) : DisplaySize;
+        public static TimeSpan FreshnessFor(string id) => id == GitHubHotspots.Top ? TimeSpan.FromHours(6) :
+            id == GitHubHotspots.Weekly ? TimeSpan.FromHours(1) : Freshness;
+        public static TimeSpan RetentionFor(string id) => id == GitHubHotspots.Top ? TimeSpan.FromHours(72) :
+            id == GitHubHotspots.Weekly ? TimeSpan.FromHours(48) : Retention;
 
         public static bool IsDomestic(string id) => id == "baidu" || id == "zhihu";
         public static DateTimeOffset? Date(string value) =>
@@ -73,25 +88,42 @@ namespace NoNoStandalone
         public static HotspotItem[] Normalize(string id, IEnumerable<HotspotItem> input)
         {
             var seenIds = new HashSet<string>(StringComparer.Ordinal);
-            var seenLinks = new HashSet<string>(StringComparer.Ordinal);
+            bool github = GitHubHotspots.IsSource(id);
+            var seenLinks = new HashSet<string>(github ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             var results = new List<HotspotItem>();
             foreach (HotspotItem item in input ?? Enumerable.Empty<HotspotItem>())
             {
                 if (item == null) continue;
-                Uri link = WebUrl(item.url);
+                Uri link = github ? GitHubHotspots.RepositoryUrl(item.url) : WebUrl(item.url);
                 if (link == null) continue;
                 string key = link.GetLeftPart(UriPartial.Query);
                 string title = Clean(item.title, 300);
                 string itemId = Clean(item.itemId, 300);
                 if (title.Length == 0) continue;
+                if (github)
+                {
+                    string name = GitHubHotspots.RepositoryName(link);
+                    if (!String.Equals(name, title, StringComparison.OrdinalIgnoreCase) || !(item.rank > 0)) continue;
+                    if (id == GitHubHotspots.Top)
+                    {
+                        if (!long.TryParse(itemId, NumberStyles.None, CultureInfo.InvariantCulture, out long numericId) ||
+                            numericId <= 0 || !(item.starsTotal >= 0)) continue;
+                        itemId = numericId.ToString(CultureInfo.InvariantCulture);
+                    }
+                    else itemId = name.ToLowerInvariant();
+                }
                 if (itemId.Length == 0) itemId = key;
                 if (seenIds.Contains(itemId) || seenLinks.Contains(key)) continue;
                 seenIds.Add(itemId);
                 seenLinks.Add(key);
                 results.Add(new HotspotItem { sourceId = id, itemId = itemId, title = title, url = link.AbsoluteUri,
                     linkType = item.linkType == "search" ? "search" : item.linkType == "discussion" ? "discussion" : "original",
-                    rank = item.rank > 0 ? item.rank : null, publishedAt = Iso(Date(item.publishedAt)) });
-                if (results.Count == CacheSize) break;
+                    rank = item.rank > 0 ? item.rank : null, publishedAt = github ? null : Iso(Date(item.publishedAt)),
+                    description = github ? Clean(item.description, 300) : null,
+                    language = github ? Clean(item.language, 50) : null,
+                    starsTotal = github && item.starsTotal >= 0 ? item.starsTotal : null,
+                    starsThisWeek = id == GitHubHotspots.Weekly && item.starsThisWeek >= 0 ? item.starsThisWeek : null });
+                if (results.Count == CacheLimit(id)) break;
             }
             return results.ToArray();
         }
@@ -101,9 +133,21 @@ namespace NoNoStandalone
         public static HotspotSnapshot Require(HotspotSnapshot snapshot, string id)
         {
             if (snapshot == null || snapshot.sourceId != id) throw new FormatException("Invalid hotspot source.");
+            if (id == GitHubHotspots.Top && snapshot.items?.Length != GitHubHotspots.TopCount)
+                throw new FormatException("Invalid GitHub top 50 size.");
+            if (id == GitHubHotspots.Weekly && snapshot.items?.Length > GitHubHotspots.WeeklyLimit)
+                snapshot.truncated = true;
             snapshot.items = Normalize(id, snapshot.items);
             if (snapshot.items.Length == 0) throw new FormatException("No valid hotspot items.");
-            snapshot.updatedAt = Iso(Date(snapshot.updatedAt));
+            if (id == GitHubHotspots.Top &&
+                (snapshot.items.Length != GitHubHotspots.TopCount ||
+                 snapshot.items.Where((item, index) => item.rank != index + 1 ||
+                    (index > 0 && item.starsTotal > snapshot.items[index - 1].starsTotal)).Any()))
+                throw new FormatException("Invalid GitHub top 50 order or identity.");
+            if (id == GitHubHotspots.Weekly && snapshot.items.Where((item, index) =>
+                index > 0 && item.rank <= snapshot.items[index - 1].rank).Any())
+                throw new FormatException("Invalid GitHub weekly order.");
+            snapshot.updatedAt = GitHubHotspots.IsSource(id) ? null : Iso(Date(snapshot.updatedAt));
             return snapshot;
         }
     }
@@ -184,8 +228,13 @@ namespace NoNoStandalone
                 HotspotSnapshot snapshot;
                 if (id == "bbc") snapshot = ParseBbc(await GetAsync(new Uri(BbcUrl), token).ConfigureAwait(false));
                 else if (id == "hn") snapshot = await FetchHnAsync(token).ConfigureAwait(false);
+                else if (id == GitHubHotspots.Top)
+                    snapshot = GitHubHotspots.ParseTop(await GetAsync(new Uri(GitHubHotspots.TopUrl), token, id).ConfigureAwait(false));
+                else if (id == GitHubHotspots.Weekly)
+                    snapshot = GitHubHotspots.ParseWeekly(await GetAsync(new Uri(GitHubHotspots.WeeklyUrl), token, id).ConfigureAwait(false));
                 else
                 {
+                    if (!HotspotData.IsDomestic(id)) throw new ArgumentException("Unknown hotspot source.", nameof(id));
                     if (!IsEnabled(id)) throw new HotspotSourceException("unconfigured");
                     string payload = await GetAsync(new Uri(Gateway, "v1/hotspots/" + id), token).ConfigureAwait(false);
                     snapshot = HotspotData.Json().Deserialize<HotspotSnapshot>(payload);
@@ -195,42 +244,76 @@ namespace NoNoStandalone
             }
         }
 
-        private async Task<string> GetAsync(Uri uri, CancellationToken token)
+        private async Task<string> GetAsync(Uri uri, CancellationToken token, string githubSource = null)
         {
             token.ThrowIfCancellationRequested();
             HttpClient network = HotspotConfig.IsLocalGateway(Gateway) && uri.IsLoopback &&
                 uri.Scheme == Uri.UriSchemeHttp && uri.Port == Gateway.Port ? localClient : client;
-            using (HttpResponseMessage response = await network.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+            using (var request = new HttpRequestMessage(HttpMethod.Get, uri))
             {
-                var retry = response.Headers.RetryAfter;
-                var wait = retry?.Date ?? (retry?.Delta is TimeSpan delta
-                    ? clock().Add(delta > HotspotData.Retention ? HotspotData.Retention : delta) : (DateTimeOffset?)null);
-                if (response.StatusCode == (HttpStatusCode)429)
-                    throw new HotspotSourceException("rate-limited", wait);
-                if (response.StatusCode == HttpStatusCode.ServiceUnavailable &&
-                    response.Headers.TryGetValues("X-NoNo-Hotspot-Status", out var values) && values.Contains("unconfigured"))
-                    throw new HotspotSourceException("unconfigured");
-                if (response.StatusCode == HttpStatusCode.ServiceUnavailable && wait.HasValue)
-                    throw new HotspotSourceException("unavailable", wait);
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength > HotspotData.MaxBytes)
-                    throw new FormatException("Hotspot response is too large.");
-                using (Stream input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = new MemoryStream())
-                using (token.Register(() => input.Dispose()))
+                if (githubSource != null) GitHubHotspots.SetHeaders(request, githubSource);
+                using (HttpResponseMessage response = await network.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
                 {
-                    byte[] buffer = new byte[8192];
-                    int count;
-                    while ((count = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0)
+                    var now = clock();
+                    var retry = response.Headers.RetryAfter;
+                    if (githubSource != null && (response.StatusCode == (HttpStatusCode)429 ||
+                        response.StatusCode == HttpStatusCode.Forbidden))
                     {
-                        if (output.Length + count > HotspotData.MaxBytes)
-                            throw new FormatException("Hotspot response is too large.");
-                        output.Write(buffer, 0, count);
+                        var githubWait = GitHubRetryAfter(retry, now);
+                        bool exhausted = githubSource == GitHubHotspots.Top && GitHubHotspots.QuotaExhausted(response);
+                        if (exhausted)
+                        {
+                            var reset = GitHubHotspots.QuotaReset(response, now);
+                            if (reset.HasValue && (!githubWait.HasValue || reset > githubWait)) githubWait = reset;
+                        }
+                        if (response.StatusCode == (HttpStatusCode)429 || exhausted || githubWait.HasValue ||
+                            (githubSource == GitHubHotspots.Top && GitHubHotspots.RateLimitMessage(
+                                await ReadResponseAsync(response, token).ConfigureAwait(false))))
+                            throw new HotspotSourceException("rate-limited", githubWait ?? now.AddMinutes(15));
                     }
-                    output.Position = 0;
-                    using (var reader = new StreamReader(output, Encoding.UTF8, true))
-                        return reader.ReadToEnd();
+                    var wait = retry?.Date ?? (retry?.Delta is TimeSpan delta
+                        ? now.Add(delta > HotspotData.Retention ? HotspotData.Retention : delta) : (DateTimeOffset?)null);
+                    if (response.StatusCode == (HttpStatusCode)429)
+                        throw new HotspotSourceException("rate-limited", wait);
+                    if (response.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                        response.Headers.TryGetValues("X-NoNo-Hotspot-Status", out var values) && values.Contains("unconfigured"))
+                        throw new HotspotSourceException("unconfigured");
+                    if (response.StatusCode == HttpStatusCode.ServiceUnavailable && wait.HasValue)
+                        throw new HotspotSourceException("unavailable", wait);
+                    response.EnsureSuccessStatusCode();
+                    return await ReadResponseAsync(response, token).ConfigureAwait(false);
                 }
+            }
+        }
+
+        private static DateTimeOffset? GitHubRetryAfter(RetryConditionHeaderValue retry, DateTimeOffset now)
+        {
+            if (retry?.Date > now) return retry.Date;
+            if (retry?.Delta is TimeSpan delta && delta >= TimeSpan.Zero && delta <= DateTimeOffset.MaxValue - now)
+                return now.Add(delta);
+            return null;
+        }
+
+        private static async Task<string> ReadResponseAsync(HttpResponseMessage response, CancellationToken token)
+        {
+            if (response.Content == null) return "";
+            if (response.Content.Headers.ContentLength > HotspotData.MaxBytes)
+                throw new FormatException("Hotspot response is too large.");
+            using (Stream input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+            using (var output = new MemoryStream())
+            using (token.Register(() => input.Dispose()))
+            {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0)
+                {
+                    if (output.Length + count > HotspotData.MaxBytes)
+                        throw new FormatException("Hotspot response is too large.");
+                    output.Write(buffer, 0, count);
+                }
+                output.Position = 0;
+                using (var reader = new StreamReader(output, Encoding.UTF8, true))
+                    return reader.ReadToEnd();
             }
         }
 
@@ -388,7 +471,7 @@ namespace NoNoStandalone
                     {
                         DateTimeOffset now = clock();
                         bool fresh = HotspotData.Date(slot.Data?.fetchedAt) is DateTimeOffset fetched &&
-                            now - fetched < HotspotData.Freshness && slot.Failure == null;
+                            now - fetched < HotspotData.FreshnessFor(source) && slot.Failure == null;
                         if (!provider.IsEnabled(source) || now < slot.RetryAt ||
                             (manual ? now < slot.ManualAt : fresh))
                             return View(slot, source);
@@ -426,7 +509,7 @@ namespace NoNoStandalone
                     bool stale = snapshot.status == "stale";
                     snapshot.fetchedAt = HotspotData.Iso(stale ? HotspotData.Date(snapshot.fetchedAt) : clock());
                     if (!stale || (HotspotData.Date(snapshot.fetchedAt) is DateTimeOffset age &&
-                        age <= clock() && clock() - age < HotspotData.Retention &&
+                        age <= clock() && clock() - age < HotspotData.RetentionFor(source) &&
                         (!HotspotData.Date(slot.Data?.fetchedAt).HasValue || age >= HotspotData.Date(slot.Data.fetchedAt).Value)))
                     {
                         slot.Data = snapshot;
@@ -449,15 +532,17 @@ namespace NoNoStandalone
         {
             DateTimeOffset now = clock();
             DateTimeOffset? age = HotspotData.Date(slot.Data?.fetchedAt);
-            bool cached = age.HasValue && age <= now && now - age.Value < HotspotData.Retention;
+            bool cached = age.HasValue && age <= now && now - age.Value < HotspotData.RetentionFor(source);
             string status = !provider.IsEnabled(source) ? "unconfigured" :
                 cached ? (slot.Failure != null || slot.Data.status == "stale" ||
-                    now - age.Value >= HotspotData.Freshness ? "stale" : "ready") :
+                    now - age.Value >= HotspotData.FreshnessFor(source) ? "stale" : "ready") :
                 slot.Failure ?? "empty";
             DateTimeOffset next = slot.ManualAt > slot.RetryAt ? slot.ManualAt : slot.RetryAt;
             return new HotspotSnapshot { sourceId = source, fetchedAt = cached ? slot.Data.fetchedAt : null,
                 updatedAt = cached ? slot.Data.updatedAt : null, status = status, retryAt = next > now ? HotspotData.Iso(next) : null,
-                items = cached ? slot.Data.items.Take(HotspotData.DisplaySize).ToArray() : new HotspotItem[0] };
+                failureReason = GitHubHotspots.IsSource(source) ? slot.Failure : null,
+                truncated = cached ? slot.Data.truncated : null,
+                items = cached ? slot.Data.items.Take(HotspotData.DisplayLimit(source)).ToArray() : new HotspotItem[0] };
         }
 
         private string PathFor(string source) => Path.Combine(folder, source + ".json");
@@ -471,10 +556,10 @@ namespace NoNoStandalone
                 string file = PathFor(source);
                 var info = new FileInfo(file);
                 if (!info.Exists) return;
-                if (info.Length > HotspotData.MaxBytes || clock().UtcDateTime - info.LastWriteTimeUtc >= HotspotData.Retention)
+                if (info.Length > HotspotData.MaxBytes || clock().UtcDateTime - info.LastWriteTimeUtc >= HotspotData.RetentionFor(source))
                 { File.Delete(file); return; }
                 var cache = HotspotData.Require(HotspotData.Json().Deserialize<HotspotSnapshot>(File.ReadAllText(file)), source);
-                if (HotspotData.Date(cache.fetchedAt) is DateTimeOffset age && age <= clock() && clock() - age < HotspotData.Retention)
+                if (HotspotData.Date(cache.fetchedAt) is DateTimeOffset age && age <= clock() && clock() - age < HotspotData.RetentionFor(source))
                     slot.Data = cache;
                 else File.Delete(file);
             }

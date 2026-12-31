@@ -3,7 +3,7 @@ param([switch]$StageOnly)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Version = "1.0.46"
+$Version = "1.0.47"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $standaloneProject = Join-Path $projectRoot "standalone\NoNoStandalone.csproj"
@@ -56,6 +56,9 @@ if ($clipboardOcrSelfTest.ExitCode -ne 0) {
 }
 
 $appDirectory = Split-Path -Parent $standaloneExecutable
+if (-not (Test-Path -LiteralPath (Join-Path $appDirectory "HtmlAgilityPack.dll") -PathType Leaf)) {
+    throw "GitHub Trending HTML parser is missing from the application payload."
+}
 $requiredScreenTranslationFiles = @(
     "THIRD-PARTY-NOTICES.txt",
     "OpenCvSharp.dll",
