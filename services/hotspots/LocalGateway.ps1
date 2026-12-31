@@ -1,9 +1,10 @@
-#requires -Version 7.0
+﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
     [ValidateSet('Configure','ConfigureZhihu','Start','Status','Stop')]
     [string] $Action = 'Configure',
-    [string] $NodePath
+    [string] $NodePath,
+    [switch] $KeepEndpoint
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,16 +33,20 @@ function Get-ManagedGateway {
     $owner = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $nodeId" -ErrorAction SilentlyContinue
     $expected = [regex]::Escape($entry)
     if ($owner -and $owner.Name -ieq 'node.exe' -and $owner.CommandLine -and
-        $owner.CommandLine -match ('(?:^|\s)(?:"' + $expected + '"|' + $expected + ')(?:\s|$)')) {
+        $owner.CommandLine -match ('^\s*(?:"[^"]+"|\S+)\s+(?:"' + $expected + '"|' + $expected + ')(?:\s|$)')) {
         Get-Process -Id $nodeId -ErrorAction SilentlyContinue
     }
 }
 
-function Stop-ManagedGateway {
+function Stop-ManagedGateway([switch] $OnlyManaged) {
     $managed = Get-ManagedGateway
     if ($managed) {
-        Stop-Process -Id $managed.Id
-        $null = $managed.WaitForExit(5000)
+        try {
+            if (-not $managed.HasExited) { $managed.Kill() }
+            if (-not $managed.WaitForExit(5000)) { throw 'NoNo gateway did not stop.' }
+        } finally { $managed.Dispose() }
+    } elseif ($OnlyManaged -and (Get-NetTCPConnection -State Listen -LocalPort 8787 -ErrorAction SilentlyContinue)) {
+        throw 'NoNo did not start the listener on the gateway port.'
     }
     if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile }
 }
@@ -117,34 +122,50 @@ function Start-GatewayNode([string] $Runtime, [Security.SecureString] $Baidu,
     [Security.SecureString] $Zhihu, [string] $Probe = '') {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $node
-    $start.ArgumentList.Add($Runtime)
-    if ($Probe) { $start.ArgumentList.Add('--probe-provider'); $start.ArgumentList.Add($Probe) }
+    $start.Arguments = '"' + $Runtime + '"'
+    if ($Probe) { $start.Arguments += ' --probe-provider ' + $Probe }
     $start.WorkingDirectory = Split-Path -Parent $Runtime
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
-    $start.Environment['HOST'] = '127.0.0.1'
-    $start.Environment['PORT'] = '8787'
+    $environment = $start.EnvironmentVariables
+    $environment['HOST'] = '127.0.0.1'
+    $environment['PORT'] = '8787'
     $baiduPtr = [IntPtr]::Zero
     $zhihuPtr = [IntPtr]::Zero
     try {
-        [void] $start.Environment.Remove('QIANFAN_API_KEY')
-        [void] $start.Environment.Remove('ZHIHU_ACCESS_SECRET')
+        $environment.Remove('QIANFAN_API_KEY')
+        $environment.Remove('ZHIHU_ACCESS_SECRET')
         if ($Baidu) {
             $baiduPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Baidu)
-            $start.Environment['QIANFAN_API_KEY'] = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($baiduPtr)
+            $environment['QIANFAN_API_KEY'] = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($baiduPtr)
         }
         if ($Zhihu) {
             $zhihuPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Zhihu)
-            $start.Environment['ZHIHU_ACCESS_SECRET'] = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($zhihuPtr)
+            $environment['ZHIHU_ACCESS_SECRET'] = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($zhihuPtr)
         }
         [Diagnostics.Process]::Start($start)
     } finally {
-        [void] $start.Environment.Remove('QIANFAN_API_KEY')
-        [void] $start.Environment.Remove('ZHIHU_ACCESS_SECRET')
+        $environment.Remove('QIANFAN_API_KEY')
+        $environment.Remove('ZHIHU_ACCESS_SECRET')
         if ($baiduPtr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($baiduPtr) }
         if ($zhihuPtr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($zhihuPtr) }
     }
+}
+
+function Get-GatewayHealth {
+    $request = [Net.WebRequest]::Create("$base/healthz")
+    $request.Proxy = $null
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 2000
+    $request.ReadWriteTimeout = 2000
+    $response = $request.GetResponse()
+    try {
+        if ([int]$response.StatusCode -ne 200) { return }
+        $reader = [IO.StreamReader]::new($response.GetResponseStream())
+        try { ConvertFrom-Json -InputObject ($reader.ReadToEnd()) }
+        finally { $reader.Dispose() }
+    } finally { $response.Dispose() }
 }
 
 function Set-Endpoint {
@@ -175,20 +196,6 @@ if ($Action -eq 'Status') {
     return
 }
 
-if ($Action -eq 'Stop') {
-    Stop-ManagedGateway
-    if ((Test-Path -LiteralPath $endpoint) -and (Get-Content -LiteralPath $endpoint -Raw).Trim() -eq "$base/") {
-        if (Test-Path -LiteralPath $originalEndpoint) {
-            Copy-Item -LiteralPath $originalEndpoint -Destination $endpoint -Force
-            Remove-Item -LiteralPath $originalEndpoint
-        } else {
-            Remove-Item -LiteralPath $endpoint
-        }
-    }
-    Write-State 'stopped'
-    return
-}
-
 $oldBaidu = $null
 $oldZhihu = $null
 $candidate = $null
@@ -201,6 +208,21 @@ $locked = $false
 try {
     try { $locked = $guard.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw 'A local gateway update is already in progress.' }
+    if ($Action -eq 'Stop') {
+        Stop-ManagedGateway -OnlyManaged:$KeepEndpoint
+        if (-not $KeepEndpoint -and (Test-Path -LiteralPath $endpoint) -and
+            (Get-Content -LiteralPath $endpoint -Raw).Trim() -eq "$base/") {
+            if (Test-Path -LiteralPath $originalEndpoint) {
+                Copy-Item -LiteralPath $originalEndpoint -Destination $endpoint -Force
+                Remove-Item -LiteralPath $originalEndpoint
+            } else {
+                Remove-Item -LiteralPath $endpoint
+            }
+        }
+        Write-State 'stopped'
+        "LOCAL_GATEWAY_STOPPED=True"
+        return
+    }
     $source = if ($Action -eq 'Configure') { 'baidu' } elseif ($Action -eq 'ConfigureZhihu') { 'zhihu' } else { '' }
     $node = if ($NodePath) { (Get-Item -LiteralPath $NodePath).FullName }
         else { (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
@@ -243,7 +265,7 @@ try {
     $ready = $false
     for ($n = 0; $n -lt 20 -and -not $child.HasExited; $n++) {
         try {
-            $health = Invoke-RestMethod "$base/healthz" -NoProxy -TimeoutSec 2
+            $health = Get-GatewayHealth
             if ($health.status -eq 'ok' -and -not $child.HasExited -and
                 (-not $baidu -or $health.configured.baidu) -and (-not $zhihu -or $health.configured.zhihu)) {
                 $ready = $true; break

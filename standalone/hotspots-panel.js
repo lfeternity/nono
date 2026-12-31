@@ -22,6 +22,10 @@
   let settingState;
   let checkingSettings;
   let editingProvider;
+  let gatewayState;
+  let checkingGateway;
+  let gatewayOperation;
+  let gatewayRevision = 0;
 
   paths.hotspots = '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 15h8M8 12h8M8 9h4"/>';
   pages.hotspots = {name:"今日热点", icon:"hotspots", intro:"浏览国内热点、国际新闻和科技热门。"};
@@ -32,11 +36,12 @@
     const nav = document.querySelector("#nav .nav-group");
     const link = node("a","nav-link");
     link.href = "#hotspots";
-    link.title = "今日热点";
-    link.setAttribute("aria-label","今日热点");
+    const sidebarLabel = "热点关注";
+    link.title = sidebarLabel;
+    link.setAttribute("aria-label",sidebarLabel);
     if (page === "hotspots") link.setAttribute("aria-current","page");
     link.insertAdjacentHTML("afterbegin",icon("hotspots"));
-    link.append(node("span","","今日热点"));
+    link.append(node("span","",sidebarLabel));
     nav.append(link);
   };
   renderPages.hotspots = () => {
@@ -137,6 +142,38 @@
     finally { editingProvider = undefined; mountSettings(); }
   }
 
+  function isDomesticPage() {
+    const {page, sub} = route();
+    return page === "hotspots" && (!sub || sub === "domestic");
+  }
+
+  function loadGatewayStatus() {
+    if (!visible || !isDomesticPage() || checkingGateway || gatewayOperation) return;
+    const revision = gatewayRevision;
+    checkingGateway = request("hotspot-config",{action:"gateway-status"}).then(state => {
+      if (state && revision === gatewayRevision) {
+        gatewayState = state;
+        paint();
+      }
+    }).catch(() => {}).finally(() => { checkingGateway = undefined; });
+  }
+
+  async function changeGateway(stopping) {
+    if (!isDomesticPage() || !gatewayState || gatewayState.external || gatewayOperation) return;
+    if (stopping ? !gatewayState.managed : (gatewayState.managed || gatewayState.running)) return;
+    gatewayOperation = stopping ? "stop-gateway" : "start-gateway";
+    ++gatewayRevision;
+    paint();
+    try {
+      gatewayState = await request("hotspot-config",{action:gatewayOperation});
+      showToast(stopping ? "本机网关已关闭，国内热点暂停刷新" : "本机网关已启动，正在刷新国内热点");
+    } catch (error) { report(error); }
+    finally {
+      gatewayOperation = undefined;
+      paint();
+    }
+  }
+
   function paint() {
     if (route().page !== "hotspots") return;
     const content = document.querySelector("#hotspots-content");
@@ -161,11 +198,24 @@
       const model = views.get(id);
       return model?.status === "unconfigured" || Date.parse(model?.retryAt) > now;
     });
-    const isRefreshing = !!manual || (!!automatic && (!view?.items?.length && view?.status !== "unconfigured"));
+    const localControls = tab === "domestic" && gatewayState && !gatewayState.external &&
+      (gatewayState.managed || gatewayState.baidu || gatewayState.zhihu);
+    const changingLocal = tab === "domestic" && !!gatewayOperation;
+    const localOffline = localControls && !gatewayState.running;
+    const isRefreshing = !localOffline && (!!manual || (!!automatic && (!view?.items?.length && view?.status !== "unconfigured")));
     const refresh = button(isRefreshing ? "刷新中…" : "刷新","refresh",() => refreshPage(tab));
-    refresh.disabled = !ready || !!manual || !anyEnabled || onCooldown;
-    if (onCooldown && anyEnabled) refresh.title = "暂未到下次刷新时间";
+    refresh.disabled = !ready || changingLocal || localOffline || !!manual || !anyEnabled || onCooldown;
+    if (localOffline) refresh.title = "本机网关未运行";
+    else if (onCooldown && anyEnabled) refresh.title = "暂未到下次刷新时间";
     const tools = node("div","hot-toolbar-actions");
+    if (localControls) {
+      const stopping = gatewayState.managed;
+      const label = gatewayOperation === "stop-gateway" ? "关闭中…" : gatewayOperation === "start-gateway" ? "启动中…" :
+        stopping ? "关闭网关" : gatewayState.running ? "网关运行中" : "启动网关";
+      const gateway = button(label,stopping ? "stop-gateway" : "start-gateway",() => changeGateway(stopping));
+      gateway.disabled = !ready || changingLocal || (!stopping && gatewayState.running);
+      tools.append(gateway);
+    }
     tools.append(button("编辑配置","edit-config",() => {
       returnRoute = "hotspots/" + tab;
       settingState = undefined;
@@ -189,8 +239,7 @@
     }
     const fetched = stamp(view?.fetchedAt);
     const updated = stamp(view?.updatedAt);
-    const stalePrefix = tab === "domestic" ? "缓存 · 上次成功于 " : "上次成功于 ";
-    const text = fetched ? (view.status === "stale" ? stalePrefix + fetched : "最近获取 " + fetched)
+    const text = fetched ? (view.status === "stale" || localOffline ? "上次成功于 " + fetched : "最近获取 " + fetched)
       : view?.status === "rate-limited" ? "数据源限流，请稍后重试" : "";
     const status = node("span","soft",text + (updated ? " · 源更新 " + updated : ""));
     status.setAttribute("role","status");
@@ -218,9 +267,10 @@
     } else {
       const notReady = view?.status === "unconfigured";
       const message = notReady ? (source === "baidu" ? "尚未配置百度千帆搜索。" : "尚未配置知乎数据源。")
-        : isRefreshing || !ready ? "正在读取热点…" : "暂无可显示的热点";
+        : changingLocal || isRefreshing || !ready ? "正在读取热点…"
+        : localOffline ? "本机网关未运行，启动后即可刷新国内热点。" : "暂无可显示的热点";
       list.append(node("p","soft hot-empty",message));
-      if (ready && !isRefreshing && !notReady && !onCooldown)
+      if (ready && !isRefreshing && !changingLocal && !localOffline && !notReady && !onCooldown)
         list.append(button("重试","retry",() => refreshPage(tab)));
     }
     content.replaceChildren(row,info,list);
@@ -247,8 +297,9 @@
     paint();
   }
 
-  function syncRoute() {
+  function syncRoute(refreshTab = "all") {
     if (visible && route().page === "hotspots") {
+      loadGatewayStatus();
       if (entered) return;
       entered = true;
       const epoch = ++visit;
@@ -258,9 +309,13 @@
         (data || []).forEach(value => views.set(value.sourceId,value));
         ready = true;
         paint();
-        refreshPage();
+        refreshPage(refreshTab);
         let ticks = 0;
-        timer = setInterval(() => { if (++ticks % 6 === 0) refreshPage(); else paint(); },10000);
+        timer = setInterval(() => {
+          loadGatewayStatus();
+          if (++ticks % 6 === 0) refreshPage();
+          else paint();
+        },10000);
       }).catch(error => {
         if (epoch !== visit) return;
         ready = true;
@@ -277,16 +332,20 @@
     }
   }
 
-  window.addEventListener("hashchange",syncRoute);
+  window.addEventListener("hashchange",() => syncRoute());
   webView.addEventListener("message",event => {
     const {evt, value} = event.data;
     if (evt === "navigate-hotspots") go("hotspots");
-    if (evt === "hotspots-config-changed" && entered) {
-      entered = ready = false;
-      automatic = manual = undefined;
-      clearInterval(timer);
-      ++visit;
-      syncRoute();
+    if (evt === "hotspots-config-changed") {
+      ++gatewayRevision;
+      gatewayState = event.data.gatewayState || undefined;
+      if (entered) {
+        entered = ready = false;
+        automatic = manual = undefined;
+        clearInterval(timer);
+        ++visit;
+        syncRoute(event.data.refreshDomestic ? "domestic" : "all");
+      }
     }
     if (evt === "panel-visibility") {
       visible = event.data.visible;

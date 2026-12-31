@@ -35,6 +35,8 @@ namespace NoNoStandalone
         private readonly Func<Task> translate;
         private readonly Action<Uri> openHotspot;
         private readonly IHotspotSettings hotspotSettings;
+        private bool domesticGatewayPaused;
+        private int hotspotGatewayRevision;
         private readonly HotspotService injectedHotspots;
         private HotspotService hotspots;
         private System.Threading.CancellationTokenSource hotspotSession;
@@ -613,18 +615,32 @@ namespace NoNoStandalone
                     switch (Value(request, "action"))
                     {
                         case "read": return hotspotSettings.Read();
+                        case "gateway-status":
+                            if (!IsDomesticHotspotsVisible()) return null;
+                            int revision = hotspotGatewayRevision;
+                            HotspotSettingsState status = await hotspotSettings.ReadGatewayAsync();
+                            if (revision == hotspotGatewayRevision && (status.running || status.external))
+                                domesticGatewayPaused = false;
+                            return status;
+                        case "start-gateway":
+                            if (!IsDomesticHotspotsVisible())
+                                throw new InvalidOperationException("请在「国内热点」中启动网关。");
+                            HotspotSettingsState gateway = await hotspotSettings.StartGatewayAsync();
+                            HotspotConfigurationChanged(refreshDomestic: true, gatewayState: gateway);
+                            return gateway;
+                        case "stop-gateway":
+                            if (!IsDomesticHotspotsVisible())
+                                throw new InvalidOperationException("请在「国内热点」中关闭网关。");
+                            HotspotSettingsState stopped = await hotspotSettings.StopGatewayAsync();
+                            HotspotConfigurationChanged(gatewayState: stopped, pauseDomestic: !stopped.running);
+                            return stopped;
                         case "edit":
                             if (!PanelIsVisible || browser.Source?.Fragment != "#settings/hotspots")
                                 throw new InvalidOperationException("请在设置的「热点数据源」中编辑。");
                             string source = Value(request, "source");
                             if (!HotspotData.IsDomestic(source)) throw new InvalidOperationException("未知的热点数据源。");
                             bool applied = await hotspotSettings.EditAsync(source);
-                            if (applied)
-                            {
-                                CloseHotspotsSession();
-                                if (injectedHotspots == null) HotspotService.ResetDefault();
-                                Post(new { evt = "hotspots-config-changed" });
-                            }
+                            if (applied) HotspotConfigurationChanged();
                             return new { applied, state = hotspotSettings.Read() };
                         default: throw new InvalidOperationException("未知的热点配置操作。");
                     }
@@ -659,6 +675,22 @@ namespace NoNoStandalone
         {
             object value;
             return data.TryGetValue(key, out value) ? Convert.ToString(value) ?? "" : "";
+        }
+
+        private bool IsDomesticHotspotsVisible()
+        {
+            string fragment = browser.Source?.Fragment;
+            return PanelIsVisible && (fragment == "#hotspots" || fragment == "#hotspots/domestic");
+        }
+
+        private void HotspotConfigurationChanged(bool refreshDomestic = false, HotspotSettingsState gatewayState = null,
+            bool pauseDomestic = false)
+        {
+            ++hotspotGatewayRevision;
+            domesticGatewayPaused = pauseDomestic;
+            CloseHotspotsSession();
+            if (injectedHotspots == null) HotspotService.ResetDefault();
+            Post(new { evt = "hotspots-config-changed", refreshDomestic, gatewayState });
         }
 
         private async Task<object> ChangeHotspotsAsync(Dictionary<string, object> request)
@@ -703,6 +735,7 @@ namespace NoNoStandalone
                 case "tech": sources = new[] { "hn" }; break;
                 default: throw new InvalidOperationException("未知热点标签。");
             }
+            if (domesticGatewayPaused) sources = sources.Where(source => !HotspotData.IsDomestic(source)).ToArray();
             bool manual = tab != "all";
             var page = hotspotSession;
             var token = page.Token;

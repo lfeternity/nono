@@ -1229,7 +1229,7 @@ namespace NoNoStandalone
 
         private ToolStripMenuItem CreateHotspotsMenuItem()
         {
-            ToolStripMenuItem item = StyledMenuItem("今日热点");
+            ToolStripMenuItem item = StyledMenuItem("热点关注");
             item.Click += delegate { ShowPanel(true); };
             return item;
         }

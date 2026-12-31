@@ -33,6 +33,9 @@ namespace NoNoStandalone
                 TestDirectionAsync(QuickTranslationDirection.ChineseToEnglish, "中\r\n\r\n再见。",
                     "from Chinese into English", "Chinese\n\nGoodbye.").GetAwaiter().GetResult();
                 report.AppendLine("ZH -> EN, request and result paragraph breaks: PASS");
+                string allResults = TestAllResultsAsync().GetAwaiter().GetResult();
+                report.AppendLine("Multiple choices, multiline text, and split text parts in response order: PASS");
+                report.AppendLine("All results: " + allResults.Replace("\n", "\\n"));
                 TestRejectionAsync("", "请输入").GetAwaiter().GetResult();
                 TestRejectionAsync(new string('x', OpenAiScreenTranslationProvider.QuickTextMaxLength + 1), "文字过长")
                     .GetAwaiter().GetResult();
@@ -186,6 +189,29 @@ namespace NoNoStandalone
                     (string)system["role"] == "system" && ((string)system["content"]).Contains(languagePair) &&
                     (string)user["role"] == "user" && (string)user["content"] == input,
                     "The request lost its model, direction or verbatim input.");
+            }
+        }
+
+        private static async Task<string> TestAllResultsAsync()
+        {
+            using (var server = new MockService())
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            {
+                const string fixture = "{\"choices\":[" +
+                    "{\"finish_reason\":\"stop\",\"message\":{\"content\":\"你好。\\n\\n世界。\"}}," +
+                    "{\"finish_reason\":\"stop\",\"message\":{\"content\":\"  \"}}," +
+                    "{\"finish_reason\":\"length\",\"message\":{\"content\":\"截断的译文\"}}," +
+                    "{\"finish_reason\":\"stop\",\"message\":{\"content\":[" +
+                    "{\"type\":\"text\",\"text\":\"大家\"},{\"type\":\"text\",\"text\":\"好！\"}]}}," +
+                    "{\"message\":{\"content\":\"各位好。\"}}]}";
+                Task<string> requestTask = server.ServeOnceAsync(200, fixture);
+                string result = await new OpenAiScreenTranslationProvider().TranslateTextAsync(
+                    "Hello.\r\n\r\nWorld.", QuickTranslationDirection.EnglishToChinese, server.Settings,
+                    new ScreenTranslationSecrets(), timeout.Token).ConfigureAwait(false);
+                await requestTask.ConfigureAwait(false);
+                const string expected = "你好。\n\n世界。\n\n大家好！\n\n各位好。";
+                Require(result == expected, "Expected all complete results; actual: " + result.Replace("\n", "\\n"));
+                return result;
             }
         }
 

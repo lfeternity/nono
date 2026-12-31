@@ -1,7 +1,7 @@
 .hot-card { padding: 16px; }
 .hot-toolbar, .hot-source { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .hot-toolbar { justify-content: space-between; }
-.hot-toolbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.hot-toolbar-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .hot-source { min-height: 36px; margin: 12px 0 4px; }
 .hot-sources { margin-right: auto; }
 .hot-body { min-height: 96px; }

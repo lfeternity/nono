@@ -71,3 +71,7 @@ node_modules/
 /run-nono/qa/inspect-frames-current.json
 /run-nono/qa/inspect-frames.json
 /run-nono/qa/run-summary.json
+
+# Legacy installer source and redundant OCR download kept locally.
+/installer/NoNoInstaller.cs
+/standalone/ocr-models/en_PP-OCRv5_mobile_rec_infer.tar

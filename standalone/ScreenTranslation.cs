@@ -1331,7 +1331,7 @@ ConvertTo-Json -InputObject @($items) -Compress";
                     cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
-                        string translation = ReadAssistantContent(payload, requireCompleteText: true);
+                        string translation = ReadQuickTranslationResults(payload);
                         if (!String.IsNullOrWhiteSpace(translation))
                         {
                             return translation;
@@ -1603,33 +1603,83 @@ ConvertTo-Json -InputObject @($items) -Compress";
             };
         }
 
-        private string ReadAssistantContent(string body, bool requireCompleteText = false)
+        private string ReadQuickTranslationResults(string body)
         {
-            Dictionary<string, object> root = serializer.DeserializeObject(body) as Dictionary<string, object>;
-            object choicesValue = null;
-            object[] choices = root != null && root.TryGetValue("choices", out choicesValue) ? choicesValue as object[] : null;
-            if (choices == null && choicesValue is ArrayList) choices = ((ArrayList)choicesValue).ToArray();
-            if (choices == null || choices.Length == 0) throw new InvalidOperationException("翻译服务返回了空响应。" );
-            Dictionary<string, object> choice = choices[0] as Dictionary<string, object>;
-            object finishReason;
-            if (requireCompleteText && choice != null && choice.TryGetValue("finish_reason", out finishReason))
+            var translations = new List<string>();
+            bool incomplete = false;
+            foreach (object value in ReadAssistantChoices(body))
             {
-                if ("length".Equals(finishReason) || "content_filter".Equals(finishReason))
+                var choice = value as Dictionary<string, object>;
+                object finishReason;
+                if (choice != null && choice.TryGetValue("finish_reason", out finishReason) &&
+                    ("length".Equals(finishReason) || "content_filter".Equals(finishReason)))
                 {
-                    throw new InvalidOperationException("译文未生成完整，请缩短原文或检查服务设置后重试。");
+                    incomplete = true;
+                    continue;
+                }
+
+                object content = GetAssistantMessageContent(choice);
+                string text = content as string;
+                object[] parts = ToObjectArray(content);
+                if (parts != null)
+                {
+                    var completeText = new StringBuilder();
+                    foreach (object partValue in parts)
+                    {
+                        var part = partValue as Dictionary<string, object>;
+                        object type, partText;
+                        if (part != null && part.TryGetValue("type", out type) && "text".Equals(type) &&
+                            part.TryGetValue("text", out partText))
+                        {
+                            completeText.Append(partText as string);
+                        }
+                    }
+                    text = completeText.ToString();
+                }
+
+                if (!String.IsNullOrWhiteSpace(text))
+                {
+                    translations.Add(text);
                 }
             }
 
+            if (translations.Count == 0 && incomplete)
+            {
+                throw new InvalidOperationException("译文未生成完整，请缩短原文或检查服务设置后重试。");
+            }
+            return String.Join("\n\n", translations);
+        }
+
+        private string ReadAssistantContent(string body)
+        {
+            object content = GetAssistantMessageContent(ReadAssistantChoices(body)[0] as Dictionary<string, object>);
+            if (content == null)
+            {
+                throw new InvalidOperationException("翻译服务响应中没有文本内容。");
+            }
+            return Convert.ToString(content, CultureInfo.InvariantCulture);
+        }
+
+        private object[] ReadAssistantChoices(string body)
+        {
+            var root = serializer.DeserializeObject(body) as Dictionary<string, object>;
+            object choicesValue;
+            object[] choices = root != null && root.TryGetValue("choices", out choicesValue) ? ToObjectArray(choicesValue) : null;
+            if (choices == null || choices.Length == 0)
+            {
+                throw new InvalidOperationException("翻译服务返回了空响应。");
+            }
+            return choices;
+        }
+
+        private static object GetAssistantMessageContent(Dictionary<string, object> choice)
+        {
             object messageValue;
             Dictionary<string, object> message = choice != null && choice.TryGetValue("message", out messageValue)
                 ? messageValue as Dictionary<string, object>
                 : null;
-            object contentValue;
-            if (message == null || !message.TryGetValue("content", out contentValue) || contentValue == null)
-            {
-                throw new InvalidOperationException("翻译服务响应中没有文本内容。" );
-            }
-            return requireCompleteText ? contentValue as string : Convert.ToString(contentValue, CultureInfo.InvariantCulture);
+            object content;
+            return message != null && message.TryGetValue("content", out content) ? content : null;
         }
 
         private Dictionary<string, string> ParseTranslations(string content)

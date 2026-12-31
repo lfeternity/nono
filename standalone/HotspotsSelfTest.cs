@@ -18,6 +18,7 @@ namespace NoNoStandalone
         {
             public int Baidu, Zhihu, Bbc, Hn, Items, Peak;
             public volatile bool Offline, RateLimited, BadFeed, SlowFeed, PauseDomestic, MissingZhihu, NetworkDown;
+            public volatile bool GatewayStarted;
             private int inProgress;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             {
@@ -34,7 +35,8 @@ namespace NoNoStandalone
                         limited.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(4));
                         return limited;
                     }
-                    return Reply("{\"sourceId\":\"baidu\",\"items\":[{\"itemId\":\"a\",\"title\":\"<b>百度样本</b>\",\"url\":\"https://example.com/a\",\"rank\":2},{\"itemId\":\"b\",\"title\":\"重复\",\"url\":\"https://example.com/a#fragment\",\"rank\":3},{\"itemId\":\"unsafe\",\"title\":\"非法地址\",\"url\":\"file:///local\"},{\"itemId\":\"c\",\"title\":\"第二条\",\"url\":\"https://example.com/c\",\"rank\":5}]}");
+                    string title = GatewayStarted ? "网关启动后的百度样本" : "<b>百度样本</b>";
+                    return Reply("{\"sourceId\":\"baidu\",\"items\":[{\"itemId\":\"a\",\"title\":\"" + title + "\",\"url\":\"https://example.com/a\",\"rank\":2},{\"itemId\":\"b\",\"title\":\"重复\",\"url\":\"https://example.com/a#fragment\",\"rank\":3},{\"itemId\":\"unsafe\",\"title\":\"非法地址\",\"url\":\"file:///local\"},{\"itemId\":\"c\",\"title\":\"第二条\",\"url\":\"https://example.com/c\",\"rank\":5}]}");
                 }
                 if (path.EndsWith("/zhihu"))
                 {
@@ -183,8 +185,30 @@ namespace NoNoStandalone
         private sealed class ConfigurationFixture : IHotspotSettings
         {
             public readonly List<string> Edits = new List<string>();
+            public int Starts { get; private set; }
+            public int Stops { get; private set; }
+            private readonly Fixture provider;
+            public ConfigurationFixture(Fixture provider) { this.provider = provider; }
             public HotspotSettingsState Read() =>
-                new HotspotSettingsState { baidu = true, zhihu = Edits.Contains("zhihu") };
+                new HotspotSettingsState { baidu = true, zhihu = Edits.Contains("zhihu"),
+                    running = provider.GatewayStarted, managed = provider.GatewayStarted };
+            public Task<HotspotSettingsState> ReadGatewayAsync() => Task.FromResult(Read());
+            public async Task<HotspotSettingsState> StartGatewayAsync()
+            {
+                Starts++;
+                await Task.Delay(400);
+                if (Starts == 1) throw new InvalidOperationException("测试：网关启动失败");
+                provider.GatewayStarted = true;
+                return Read();
+            }
+            public async Task<HotspotSettingsState> StopGatewayAsync()
+            {
+                Stops++;
+                await Task.Delay(400);
+                if (Stops == 1) throw new InvalidOperationException("测试：关闭网关失败");
+                provider.GatewayStarted = false;
+                return Read();
+            }
             public Task<bool> EditAsync(string source)
             {
                 Edits.Add(source);
@@ -197,7 +221,7 @@ namespace NoNoStandalone
             string root = Root();
             int exit = 22;
             var fixture = new Fixture();
-            var configuration = new ConfigurationFixture();
+            var configuration = new ConfigurationFixture(fixture);
             long timeShiftMs = 0;
             Func<DateTimeOffset> clock = () => DateTimeOffset.UtcNow.AddMilliseconds(Interlocked.Read(ref timeShiftMs));
             string log = Report("NoNo-Hotspots.ui-selftest.log");
@@ -207,6 +231,7 @@ namespace NoNoStandalone
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Uri opened = null;
+                int baiduBeforeResume = 0;
                 using (var http = new HttpClient(fixture))
                 using (var form = new PanelHost(null, null, null, null, null, null, null, null,
                     browserData: Path.Combine(root, "webview"),
@@ -236,10 +261,67 @@ namespace NoNoStandalone
                                 step++;
                             }
                             else if (step == 1 && await form.HotspotsUiTestScript(
-                                "document.querySelector('.hot-title')?.textContent === '<b>百度样本</b>' && !document.querySelector('.hot-title b')") == "true")
+                                "document.querySelector('.hot-title')?.textContent === '<b>百度样本</b>' && !document.querySelector('.hot-title b')" +
+                                " && document.querySelector('[data-hot-key=\"start-gateway\"]')?.textContent === '启动网关'") == "true")
+                            {
+                                Check(await form.HotspotsUiTestScript(
+                                    "document.querySelector('[data-hot-key=\"start-gateway\"]').click();" +
+                                    "document.querySelector('[data-hot-key=\"start-gateway\"]').disabled && " +
+                                    "document.querySelector('[data-hot-key=\"refresh\"]').disabled") == "true",
+                                    "Gateway and Refresh buttons must be disabled during startup.");
+                                step = 101;
+                            }
+                            else if (step == 101 && configuration.Starts == 1 && await form.HotspotsUiTestScript(
+                                "document.querySelector('[data-hot-key=\"start-gateway\"]')?.disabled === false && " +
+                                "document.querySelector('#toast').textContent.includes('测试：网关启动失败')") == "true")
+                            {
+                                await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"start-gateway\"]').click()");
+                                step = 102;
+                            }
+                            else if (step == 102 && configuration.Starts == 2 && await form.HotspotsUiTestScript(
+                                "document.querySelector('.hot-title')?.textContent === '网关启动后的百度样本' && " +
+                                "document.querySelector('[data-hot-key=\"stop-gateway\"]')?.disabled === false && " +
+                                "document.querySelector('[data-hot-key=\"stop-gateway\"]').textContent === '关闭网关'") == "true")
+                            {
+                                Check(await form.HotspotsUiTestScript(
+                                    "document.querySelector('[data-hot-key=\"stop-gateway\"]').click();" +
+                                    "document.querySelector('[data-hot-key=\"stop-gateway\"]').disabled && " +
+                                    "document.querySelector('[data-hot-key=\"refresh\"]').disabled") == "true",
+                                    "Stop and Refresh buttons must be disabled during shutdown.");
+                                step = 103;
+                            }
+                            else if (step == 103 && configuration.Stops == 1 && await form.HotspotsUiTestScript(
+                                "document.querySelector('[data-hot-key=\"stop-gateway\"]')?.disabled === false && " +
+                                "document.querySelector('#toast').textContent.includes('测试：关闭网关失败')") == "true")
+                            {
+                                await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"stop-gateway\"]').click()");
+                                step = 104;
+                            }
+                            else if (step == 104 && configuration.Stops == 2 && await form.HotspotsUiTestScript(
+                                "document.querySelector('[data-hot-key=\"start-gateway\"]')?.disabled === false && " +
+                                "document.querySelector('[data-hot-key=\"refresh\"]')?.disabled === true && " +
+                                "document.querySelector('.hot-title')?.textContent === '网关启动后的百度样本' && " +
+                                "document.querySelector('.hot-source [role=\"status\"]')?.textContent.startsWith('上次成功于 ')") == "true")
+                            {
+                                baiduBeforeResume = fixture.Baidu;
+                                Interlocked.Add(ref timeShiftMs, 2 * 60 * 1000L);
+                                await form.HotspotsUiTestScript(
+                                    "request('hotspots',{action:'refresh',tab:'domestic',visit:-1})" +
+                                    ".then(() => window.closedRefreshDone = true, () => window.closedRefreshDone = 'failed'); null");
+                                step = 106;
+                            }
+                            else if (step == 106 && await form.HotspotsUiTestScript("!!window.closedRefreshDone") == "true")
+                            {
+                                Check(fixture.Baidu == baiduBeforeResume && await form.HotspotsUiTestScript(
+                                    "window.closedRefreshDone === true") == "true", "Domestic refresh must be paused while closed.");
+                                await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"start-gateway\"]').click()");
+                                step = 107;
+                            }
+                            else if (step == 107 && configuration.Starts == 3 && fixture.Baidu > baiduBeforeResume &&
+                                await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"stop-gateway\"]')?.disabled === false") == "true")
                             {
                                 await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"source:zhihu\"]').click()");
-                                step++;
+                                step = 2;
                             }
                             else if (step == 2 && await form.HotspotsUiTestScript(
                                 "document.querySelector('.hot-title')?.textContent === '知乎样本'") == "true")
@@ -250,6 +332,8 @@ namespace NoNoStandalone
                             else if (step == 3 && await form.HotspotsUiTestScript(
                                 "document.querySelector('.hot-title')?.textContent === 'Latest'") == "true")
                             {
+                                Check(await form.HotspotsUiTestScript("!document.querySelector('[data-hot-key=\"start-gateway\"], [data-hot-key=\"stop-gateway\"]')") ==
+                                    "true", "International news must not show local gateway actions.");
                                 await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"tab:tech\"]').click()");
                                 step++;
                             }
@@ -265,8 +349,19 @@ namespace NoNoStandalone
                                 Check(await form.HotspotsUiTestScript(
                                     "document.querySelector('[data-hot-key=\"edit-config\"]').nextElementSibling.dataset.hotKey === 'refresh'") ==
                                     "true", "Edit configuration is not next to Refresh");
+                                await form.HotspotsUiTestScript("Promise.all(['start-gateway','stop-gateway'].map(action => " +
+                                    "request('hotspot-config',{action}).then(() => 'success', error => error.message)))" +
+                                    ".then(results => window.outsideActions = results); null");
+                                step = 105;
+                            }
+                            else if (step == 105 && await form.HotspotsUiTestScript("!!window.outsideActions") == "true")
+                            {
+                                Check(configuration.Starts == 3 && configuration.Stops == 2 && await form.HotspotsUiTestScript(
+                                    "window.outsideActions[0].includes('请在「国内热点」中启动网关') && " +
+                                    "window.outsideActions[1].includes('请在「国内热点」中关闭网关')") == "true",
+                                    "Native gateway actions must reject requests from the tech page.");
                                 await form.HotspotsUiTestScript("document.querySelector('[data-hot-key=\"edit-config\"]').click()");
-                                step++;
+                                step = 6;
                             }
                             else if (step == 6 && await form.HotspotsUiTestScript(
                                 "location.hash === '#settings/hotspots' && document.querySelector('[data-hot-key=\"edit:baidu\"]')?.disabled === false") == "true")
@@ -299,7 +394,7 @@ namespace NoNoStandalone
                                 "location.hash === '#settings/general' && !!document.querySelector('[data-hot-key=\"settings-tab\"]')") == "true")
                             {
                                 fixture.NetworkDown = true;
-                                Interlocked.Exchange(ref timeShiftMs, 16 * 60 * 1000L);
+                                Interlocked.Add(ref timeShiftMs, 16 * 60 * 1000L);
                                 await form.HotspotsUiTestScript("location.hash = 'hotspots/world'");
                                 step++;
                             }
@@ -329,9 +424,9 @@ namespace NoNoStandalone
                                 " && (document.querySelector('.hot-source [role=\"status\"]')?.textContent?.includes('上次成功于') ?? false)") == "true")
                             {
                                 Check(await form.HotspotsUiTestScript(
-                                    "document.querySelector('.hot-source [role=\"status\"]').textContent.startsWith('缓存 · 上次成功于 ')") == "true",
-                                    "Domestic hotspots must retain their cache label.");
-                                message = "PASS WebView2 hotspot routes, settings and links; offline/stale labels: International news and Tech trends keep timestamps without the cache label; Domestic hotspots keep the cache label";
+                                    "document.querySelector('.hot-source [role=\"status\"]').textContent.startsWith('上次成功于 ')") == "true",
+                                    "Domestic hotspots must preserve the last successful time without the cache label.");
+                                message = "PASS WebView2 domestic-only gateway start/stop, pending state, failure/retry, retained items, paused refresh and restart; hotspot routes, settings, links and offline/stale labels";
                                 exit = 0;
                                 timer.Stop();
                                 form.Close();

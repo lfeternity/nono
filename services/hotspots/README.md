@@ -38,7 +38,7 @@
 
 从 NoNo 1.0.40 开始，可在桌面面板的「今日热点 → 编辑配置」直接进入「设置 → 热点数据源」，分别输入百度千帆或知乎凭据。设置页只显示已配置状态，实际输入使用本机掩码窗口，失败或取消不会替换已有的凭据。
 
-本机网关继续使用 PowerShell 7 和 Node.js 20 或以上。也可从命令行打开本机密码输入窗口：
+本机网关可使用 Windows 自带的 PowerShell 5.1 或 PowerShell 7，需要 Node.js 20 或以上。也可从命令行打开本机密码输入窗口：
 
     pwsh -NoProfile -STA -File services/hotspots/LocalGateway.ps1 -Action Configure
 
@@ -50,7 +50,7 @@
 
 只需填写知乎 Access Secret，不必再次填写千帆 Key。脚本先验证新凭据，再把已配置的数据源一起应用到本机网关。
 
-查询本机状态用 `-Action Status`；系统重启后，用 `-Action Start` 从已保存的凭据恢复网关；`-Action Stop` 会停止脚本启动的服务并恢复此前的 NoNo 网关地址。脚本不自行设置开机启动。
+查询本机状态用 `-Action Status`。已保存凭据时，可在「热点关注 → 国内热点」启动或关闭本机网关。启动后 NoNo 会自动刷新国内热点；关闭后保留地址、凭据和已获取的列表，暂停国内热点刷新。外部网关不受影响。命令行可用 `-Action Start` 启动；`-Action Stop` 默认恢复此前的 NoNo 网关地址，加上 `-KeepEndpoint` 则保留地址。脚本不自行设置开机启动。
 
 ## 4. 使用外部 HTTPS 网关
 
